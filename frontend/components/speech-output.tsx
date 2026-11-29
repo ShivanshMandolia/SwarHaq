@@ -13,12 +13,14 @@ const speedLabels = {
 export function SpeechMessage({
   speech,
   detailsInDraft,
+  message = speech.message,
 }: {
   speech: SpeechGuidance;
   detailsInDraft?: boolean;
+  message?: SpeechGuidance["message"];
 }) {
-  if (!speech.message) return null;
-  const { guidance, error } = speech.message;
+  if (!message) return null;
+  const { guidance, error } = message;
   const { language } = speech;
   return (
     <div className={error ? "error" : "workflow-message"} lang={language}>

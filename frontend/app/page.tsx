@@ -378,23 +378,65 @@ export default function Home() {
             speech={workflow.speech}
             detailsInDraft={
               !showNew &&
+              !workflow.review &&
               worker &&
               workflow.draft?.status === "ready" &&
               workflow.draft.guidance.details?.en ===
                 workflow.speech.message?.guidance.details?.en
             }
           />
-          {workflow.speech.message?.error && workflow.draft && (
-            <Button
-              variant="outline"
-              disabled={workflow.busy}
-              onClick={workflow.reloadDraft}
+          {workflow.review && (
+            <section
+              className="panel"
+              lang={workflow.speech.language}
+              aria-labelledby="saved-batch-review"
             >
-              {workflow.speech.language === "hi"
-                ? "मौजूदा मसौदा खोलें"
-                : "Reload current draft"}
-            </Button>
+              <h2 id="saved-batch-review">
+                {workflow.speech.language === "hi"
+                  ? "बैच की समीक्षा बाकी है"
+                  : "Batch review awaiting confirmation"}
+              </h2>
+              {workflow.review.guidance.text.en !==
+                workflow.speech.message?.guidance.text.en && (
+                <SpeechMessage
+                  speech={workflow.speech}
+                  message={{ guidance: workflow.review.guidance, error: false }}
+                />
+              )}
+              <div className="action-row">
+                <Button
+                  disabled={workflow.busy || !workflow.review.guidance.details}
+                  onClick={() => workflow.send("haan")}
+                >
+                  {workflow.speech.language === "hi"
+                    ? "हाँ, पुष्टि करें"
+                    : "Yes, confirm review"}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={workflow.busy}
+                  onClick={() => workflow.send("nahi")}
+                >
+                  {workflow.speech.language === "hi"
+                    ? "समीक्षा रद्द करें"
+                    : "Cancel review"}
+                </Button>
+              </div>
+            </section>
           )}
+          {workflow.speech.message?.error &&
+            workflow.draft &&
+            !workflow.review && (
+              <Button
+                variant="outline"
+                disabled={workflow.busy}
+                onClick={workflow.reloadDraft}
+              >
+                {workflow.speech.language === "hi"
+                  ? "मौजूदा मसौदा खोलें"
+                  : "Reload current draft"}
+              </Button>
+            )}
           {workflow.refreshNotice && (
             <p role="status" lang={workflow.speech.language}>
               {workflow.refreshNotice}
@@ -410,7 +452,7 @@ export default function Home() {
           {showNew && worker && (
             <NewBatch workflow={workflow} onClose={() => setShowNew(false)} />
           )}
-          {!showNew && workflow.draft && worker && (
+          {!showNew && workflow.draft && worker && !workflow.review && (
             <DraftReview draft={workflow.draft} workflow={workflow} />
           )}
           {selected ? (
@@ -458,12 +500,14 @@ export default function Home() {
                   represented.
                 </p>
               )}
-              <BatchActions
-                batch={selected}
-                user={user}
-                workflow={workflow}
-                onUpdated={setSelected}
-              />
+              {!workflow.review && (
+                <BatchActions
+                  batch={selected}
+                  user={user}
+                  workflow={workflow}
+                  onUpdated={setSelected}
+                />
+              )}
             </section>
           ) : (
             <>

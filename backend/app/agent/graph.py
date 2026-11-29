@@ -1,7 +1,7 @@
 from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
-from .. import batches, domain
+from .. import batch_review, batches, domain
 from ..models import Conversation, User
 from ..guidance import GuidanceError, amount, guide, navigation_guidance
 from .parser import parse, normalize
@@ -104,6 +104,7 @@ def extract_fields(state):
             active.version += 1
         draft = batches.create_draft(db, actor, state["fields"])
         state["conversation"].draft_id = draft.id
+    state["conversation"].batch_review = None
     return {"active": draft}
 
 
@@ -123,12 +124,14 @@ def clarify(state):
 
 def readback(state):
     draft = batches.draft_view(state["runtime"]["db"], state["active"])
-    return {"result": batches.draft_response(draft)}
+    return {"result": {**batches.draft_response(draft), "review": None}}
 
 
 def wait_confirmation(state):
     if state["intent"] in ["confirm", "deny", "cancel"]:
         turn, active = state["runtime"]["turn"], state.get("active")
+        if turn.review_id or state["conversation"].batch_review:
+            return {}
         if (
             not active
             or not turn.draft_id
@@ -146,6 +149,13 @@ def wait_confirmation(state):
 def execute(state):
     db, actor, turn = (state["runtime"][k] for k in ["db", "actor", "turn"])
     decision = {"confirm": "yes", "deny": "no", "cancel": "cancel"}[state["intent"]]
+    context = state["conversation"]
+    if turn.review_id or context.batch_review:
+        return {
+            "result": batch_review.decide(
+                db, actor, context, turn.review_id, decision, turn.request_id
+            )
+        }
     return {
         "result": batches.decide_draft(
             db, actor, turn.draft_id, turn.expected_version, decision, turn.request_id
@@ -203,6 +213,16 @@ def navigate(state):
     }
 
 
+def review_batch(state):
+    parsed = state["parsed"]
+    db, actor = (state["runtime"][key] for key in ["db", "actor"])
+    return {
+        "result": batch_review.propose(
+            db, actor, state["conversation"], parsed["batch_ref"], parsed["action"]
+        )
+    }
+
+
 def respond(state):
     result = dict(state.get("result") or {})
     if not result:
@@ -234,6 +254,7 @@ def route(state):
         "cancel": "wait_confirmation",
         "query": "query",
         "navigate": "navigate",
+        "review_batch": "review_batch",
     }.get(state["intent"], "respond")
 
 
@@ -250,6 +271,7 @@ for name, node in [
     ("execute", execute),
     ("query", query),
     ("navigate", navigate),
+    ("review_batch", review_batch),
     ("respond", respond),
 ]:
     workflow.add_node(name, node)
@@ -270,6 +292,7 @@ workflow.add_conditional_edges(
 workflow.add_edge("execute", "respond")
 workflow.add_edge("query", "respond")
 workflow.add_edge("navigate", "respond")
+workflow.add_edge("review_batch", "respond")
 workflow.add_edge("respond", END)
 graph = workflow.compile()
 

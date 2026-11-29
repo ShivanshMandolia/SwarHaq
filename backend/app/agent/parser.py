@@ -92,6 +92,47 @@ def parse(text, missing=None, today=None):
     for section, commands in NAVIGATION_COMMANDS.items():
         if bare in commands:
             return {"intent": "navigate", "section": section, "fields": {}}
+    batch_action = re.fullmatch(
+        r"(share|acknowledge|decline) batch ([a-z][a-z0-9-]{1,31})", bare
+    )
+    if batch_action:
+        action, batch_id = batch_action.groups()
+        return {
+            "intent": "review_batch",
+            "action": action,
+            "batch_ref": batch_id.upper(),
+            "fields": {},
+        }
+    hindi_action = re.fullmatch(
+        r"बैच ([a-z][a-z0-9-]{1,31}) (साझा करें|की पुष्टि करें|अस्वीकार करें)", bare
+    )
+    if hindi_action:
+        batch_id, phrase = hindi_action.groups()
+        action = {
+            "साझा करें": "share",
+            "की पुष्टि करें": "acknowledge",
+            "अस्वीकार करें": "decline",
+        }[phrase]
+        return {
+            "intent": "review_batch",
+            "action": action,
+            "batch_ref": batch_id.upper(),
+            "fields": {},
+        }
+    hinglish_action = re.fullmatch(
+        r"batch ([a-z][a-z0-9-]{1,31}) (share|confirm|reject) karo", bare
+    )
+    if hinglish_action:
+        batch_id, phrase = hinglish_action.groups()
+        action = {"share": "share", "confirm": "acknowledge", "reject": "decline"}[
+            phrase
+        ]
+        return {
+            "intent": "review_batch",
+            "action": action,
+            "batch_ref": batch_id.upper(),
+            "fields": {},
+        }
     query = re.search(r"\b(show|list|balance|hisaab|dikhao|query)\b|हिसाब|दिखाओ", text)
     ref = re.search(r"\b([a-z][a-z0-9-]*\d[a-z0-9-]*)\b", text)
     if query:

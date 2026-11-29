@@ -91,6 +91,9 @@ class Conversation(Base):
     actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
     thread_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     draft_id: Mapped[str | None] = mapped_column(ForeignKey("drafts.id"), nullable=True)
+    batch_review: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
 
 
 class RequestResult(Base):

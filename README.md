@@ -70,7 +70,8 @@ See [PROJECT_SPEC.md](PROJECT_SPEC.md), [ROADMAP.md](ROADMAP.md), [PROGRESS.md](
 2. Check the draft: 25 pieces × ₹80 = ₹2,000 **potential**, with the exact deadline and visibility. Send `nahi` separately: nothing is saved.
 3. Send `quantity 25 rate 80`, review again, then send `haan` separately.
 4. Use New batch to prepare B205: 10 blouse at ₹100, a chosen deadline and private visibility. Confirm the readback. It has ₹1,000 potential and zero earned wages.
-5. Sign in as Aslam in another browser profile, or sign out and switch accounts. B205 is hidden. Open A104 from Pending acknowledgements, review the current terms, check the review box and acknowledge or decline. A refusal retains the worker's record.
+5. Sign in as Aslam in another browser profile, or sign out and switch accounts. B205 is hidden. Try `acknowledge batch A104` or `decline batch A104`, review the current terms and send `haan` separately. The pending queue also offers buttons. A refusal retains the worker's record.
+6. As Shabana, try `share batch B205`, review the saved terms and send `haan` to share them for contractor review. Send `nahi` to cancel.
 
 On an existing database use unused IDs. A104/B205 are intentionally not preseeded. In this release workers record received work; contractors review shared issue terms. Contractor-originated issue proposals are not implemented.
 

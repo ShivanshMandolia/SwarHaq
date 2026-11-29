@@ -38,6 +38,7 @@ export type Result = {
   interpretation?: string;
   guidance?: Guidance;
   navigation?: string;
+  review?: { id: string; guidance: Guidance } | null;
 };
 
 export function useWorkflow(
@@ -50,6 +51,7 @@ export function useWorkflow(
   const { announce, clear } = speech;
   const [thread, setThread] = useState(""),
     [draft, setDraft] = useState<Draft | null>(null),
+    [review, setReview] = useState<Result["review"]>(null),
     [refreshFailed, setRefreshFailed] = useState(false),
     [parserFallback, setParserFallback] = useState(false),
     [busy, setBusy] = useState(false),
@@ -65,6 +67,7 @@ export function useWorkflow(
     activeRequest.current = false;
     clear();
     setDraft(null);
+    setReview(null);
     setCommand("");
     setBusy(false);
     setRefreshFailed(false);
@@ -87,7 +90,9 @@ export function useWorkflow(
     api<Result>(`/voice/threads/${id}`)
       .then((r) => {
         if (current !== session.current) return;
-        if (r.draft) {
+        if (r.review && view === navigation.current) {
+          receive(r, true);
+        } else if (r.draft) {
           const recovered = r.draft;
           if (!activeRequest.current) {
             setDraft((previous) => previous ?? recovered);
@@ -107,6 +112,7 @@ export function useWorkflow(
 
   function receive(result: Result, announceResponse: boolean) {
     if (result.draft !== undefined) setDraft(result.draft);
+    if (result.review !== undefined) setReview(result.review);
     if (!announceResponse) return;
     if (result.navigation) onNavigate(result.navigation);
     if (result.batch) onBatch(result.batch);
@@ -184,9 +190,11 @@ export function useWorkflow(
     const result = await mutate("/voice/turn", {
       text,
       thread_id: thread,
-      ...(draft && !["committed", "cancelled"].includes(draft.status)
-        ? { draft_id: draft.id, expected_version: draft.version }
-        : {}),
+      ...(review
+        ? { review_id: review.id }
+        : draft && !["committed", "cancelled"].includes(draft.status)
+          ? { draft_id: draft.id, expected_version: draft.version }
+          : {}),
     });
     if (result) setCommand("");
   }
@@ -206,6 +214,7 @@ export function useWorkflow(
   return {
     thread,
     draft,
+    review,
     speech,
     refreshNotice: refreshFailed ? refreshIssue.text[speech.language] : null,
     parserFallback,

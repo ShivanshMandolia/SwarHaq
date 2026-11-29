@@ -48,3 +48,4 @@ class Turn(RequestId):
     thread_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     draft_id: str | None = Field(default=None, max_length=36)
     expected_version: int | None = Field(default=None, gt=0)
+    review_id: str | None = Field(default=None, max_length=36)

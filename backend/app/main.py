@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-from . import domain
+from . import batch_review, domain
 from .auth import (
     COOKIE_SECURE,
     create_session,
@@ -200,8 +200,9 @@ def draft_create(
                     old.status = "cancelled"
                     old.version += 1
             context.draft_id = draft.id
+            context.batch_review = None
         view = batch_service.draft_view(db, draft)
-        return batch_service.draft_response(view)
+        return {**batch_service.draft_response(view), "review": None}
 
     return write_once(
         db,
@@ -329,12 +330,16 @@ def batch_acknowledge(
 
 @app.post("/voice/turn")
 def voice_turn(data: Turn, actor=Depends(current_user), db: Session = Depends(get_db)):
+    payload = data.model_dump(mode="json")
+    if data.review_id is None:
+        # Keep request fingerprints compatible with existing Phase 2 replays.
+        payload.pop("review_id")
     return write_once(
         db,
         actor,
         data.request_id,
         "voice_turn",
-        data.model_dump(mode="json"),
+        payload,
         lambda: process_turn(db, actor, data),
     )
 
@@ -354,5 +359,10 @@ def thread_read(
             batch_service.draft_view(db, draft)
             if draft and draft.status not in ["committed", "cancelled"]
             else None
-        )
+        ),
+        **(
+            batch_review.recover(db, actor, context.batch_review)
+            if context and context.batch_review
+            else {}
+        ),
     }

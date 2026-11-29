@@ -44,11 +44,23 @@ list batches
 mera hisaab dikhao
 ```
 
-Queries use authorized backend data. A contractor cannot query a private batch or create a worker's record. Contractor issue acknowledgement/decline uses the reviewed batch screen, never a worker's spoken claim of approval.
+Queries use authorized backend data. A contractor can query batches explicitly shared with that account. Acknowledgement is a separate action by the assigned contractor.
+
+## Share or respond to saved batches by voice
+
+Dictate with Wispr Flow or type one of these commands and press Send.
+
+| Role | Command | Hindi or Hinglish example |
+| --- | --- | --- |
+| Worker | `share batch B205` | `बैच B205 साझा करें` or `batch B205 share karo` |
+| Contractor | `acknowledge batch A104` | `बैच A104 की पुष्टि करें` or `batch A104 confirm karo` |
+| Contractor | `decline batch A104` | `बैच A104 अस्वीकार करें` or `batch A104 reject karo` |
+
+Review the exact saved terms on screen or choose Read details aloud in private. Send `haan` or `हाँ` separately to confirm, or `nahi` or `नहीं` to cancel. A changed record or a superseded proposal needs fresh review. A decline retains the worker's record. Acknowledgement confirms issue terms only.
 
 ## API clients
 
-`POST /api/voice/turn` takes `text`, `thread_id` and `request_id`. Corrections and approval additionally require `draft_id` and `expected_version` from the current response. Keep the same request ID and exact body after an uncertain network result. Changing the body requires a new ID. Stale versions return 409, with no mutation.
+`POST /api/voice/turn` takes `text`, `thread_id` and `request_id`. Draft corrections and approval require `draft_id` and `expected_version` from the current response. Confirming or cancelling a saved-batch review requires `review_id` from `review.id`. Keep the same request ID and exact body after an uncertain network result. Changing the body requires a new ID. Stale versions return 409 with no batch mutation.
 
 Pending drafts are stored in PostgreSQL by actor and thread. The browser stores only the opaque thread pointer in sessionStorage and clears it on sign-out. Sign back in to start a new thread; offline text recovery and richer context are Pending · Phase 9.
 
