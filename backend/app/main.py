@@ -3,69 +3,322 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from . import domain
-from .auth import COOKIE_SECURE, create_session, current_user, public_user, token_hash, verify_password
+from .auth import (
+    COOKIE_SECURE,
+    create_session,
+    current_user,
+    public_user,
+    token_hash,
+    verify_password,
+)
 from .capabilities import capabilities
 from .database import get_db
 from .models import Session as LoginSession, User
 
-app = FastAPI(title='SwarHaq', version='0.1.0')
+app = FastAPI(title="SwarHaq", version="0.1.0")
 
-@app.middleware('http')
+
+@app.middleware("http")
 async def origin_guard(request: Request, call_next):
     # SameSite cookies plus origin enforcement protect browser write requests.
-    origin = request.headers.get('origin')
-    host = request.headers.get('x-forwarded-host', request.headers.get('host', ''))
-    if request.method not in ('GET', 'HEAD', 'OPTIONS') and origin:
+    origin = request.headers.get("origin")
+    host = request.headers.get("x-forwarded-host", request.headers.get("host", ""))
+    if request.method not in ("GET", "HEAD", "OPTIONS") and origin:
         from urllib.parse import urlparse
+
         if urlparse(origin).netloc != host:
-            return Response('Cross-origin write rejected', status_code=403)
+            return Response("Cross-origin write rejected", status_code=403)
     response = await call_next(request)
-    response.headers['Cache-Control'] = 'no-store'
-    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
 
 class Login(BaseModel):
     email: str = Field(max_length=120)
     password: str = Field(max_length=128)
 
-@app.get('/health')
-def health(db: Session = Depends(get_db)):
-    db.execute(text('SELECT 1'))
-    return {'status': 'ok'}
 
-@app.post('/auth/login')
+@app.get("/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
+
+@app.post("/auth/login")
 def login(data: Login, response: Response, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == data.email.lower()))
     if not user or not verify_password(data.password, user.password_hash):
-        raise HTTPException(401, 'Email or password is incorrect.')
-    response.set_cookie('swarhaq_session', create_session(db, user), httponly=True, secure=COOKIE_SECURE, samesite='strict', max_age=43200, path='/')
+        raise HTTPException(401, "Email or password is incorrect.")
+    response.set_cookie(
+        "swarhaq_session",
+        create_session(db, user),
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="strict",
+        max_age=43200,
+        path="/",
+    )
     return public_user(user)
 
-@app.post('/auth/logout')
+
+@app.post("/auth/logout")
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
-    session = db.get(LoginSession, token_hash(request.cookies.get('swarhaq_session', '')))
+    session = db.get(
+        LoginSession, token_hash(request.cookies.get("swarhaq_session", ""))
+    )
     if session:
         db.delete(session)
         db.commit()
-    response.delete_cookie('swarhaq_session', path='/')
-    return {'ok': True}
+    response.delete_cookie("swarhaq_session", path="/")
+    return {"ok": True}
 
-@app.get('/auth/me')
+
+@app.get("/auth/me")
 def me(actor=Depends(current_user)):
     return public_user(actor)
 
-@app.get('/capabilities')
+
+@app.get("/capabilities")
 def feature_status():
     return capabilities()
 
-@app.get('/dashboard')
+
+@app.get("/dashboard")
 def read_dashboard(actor=Depends(current_user), db: Session = Depends(get_db)):
     return domain.dashboard(db, actor)
 
-@app.get('/batches')
+
+@app.get("/batches")
 def batches(actor=Depends(current_user), db: Session = Depends(get_db)):
     return [domain.batch_view(db, b) for b in domain.visible_batches(db, actor)]
 
-@app.get('/batches/{batch_id}')
-def batch_detail(batch_id: str, actor=Depends(current_user), db: Session = Depends(get_db)):
+
+@app.get("/batches/{batch_id}")
+def batch_detail(
+    batch_id: str, actor=Depends(current_user), db: Session = Depends(get_db)
+):
     return domain.batch_view(db, domain.get_batch(db, actor, batch_id))
+
+
+# All mutations share the same domain operations and atomic idempotency layer.
+from . import batches as batch_service
+from .agent.graph import process_turn
+from .schemas import (
+    CreateDraft,
+    UpdateDraft,
+    ConfirmDraft,
+    VersionRequest,
+    Acknowledge,
+    Turn,
+)
+from .transactions import write_once
+from .models import Conversation
+from sqlalchemy.exc import IntegrityError
+
+
+@app.exception_handler(IntegrityError)
+async def conflict_handler(request, exc):
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": "A conflicting record already exists. Refresh and review again."
+        },
+    )
+
+
+@app.get("/parties")
+def parties(actor=Depends(current_user), db: Session = Depends(get_db)):
+    batch_service.worker_only(actor)
+    return [
+        {"id": u.id, "name": u.name}
+        for u in db.scalars(select(User).where(User.role == "contractor"))
+    ]
+
+
+@app.post("/drafts")
+def draft_create(
+    data: CreateDraft, actor=Depends(current_user), db: Session = Depends(get_db)
+):
+    def operation():
+        draft = batch_service.create_draft(
+            db,
+            actor,
+            data.fields.model_dump(mode="json", exclude_unset=True, exclude_none=True),
+        )
+        if data.thread_id:
+            context = db.get(Conversation, (actor.id, data.thread_id))
+            if context is None:
+                context = Conversation(actor_id=actor.id, thread_id=data.thread_id)
+                db.add(context)
+            if context.draft_id:
+                old = batch_service.get_draft(db, actor, context.draft_id)
+                if old.status not in ["committed", "cancelled"]:
+                    old.status = "cancelled"
+                    old.version += 1
+            context.draft_id = draft.id
+        view = batch_service.draft_view(db, draft)
+        return {
+            "draft": view,
+            "response_text": (
+                batch_service.QUESTIONS[view["missing"][0]]
+                if view["missing"]
+                else view["readback"]
+            ),
+        }
+
+    return write_once(
+        db,
+        actor,
+        data.request_id,
+        "create_draft",
+        data.model_dump(mode="json"),
+        operation,
+    )
+
+
+@app.get("/drafts/{draft_id}")
+def draft_read(
+    draft_id: str, actor=Depends(current_user), db: Session = Depends(get_db)
+):
+    return batch_service.draft_view(db, batch_service.get_draft(db, actor, draft_id))
+
+
+@app.patch("/drafts/{draft_id}")
+def draft_update(
+    draft_id: str,
+    data: UpdateDraft,
+    actor=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    def operation():
+        draft = batch_service.update_draft(
+            db,
+            actor,
+            draft_id,
+            data.expected_version,
+            data.fields.model_dump(mode="json", exclude_unset=True),
+        )
+        view = batch_service.draft_view(db, draft)
+        return {
+            "draft": view,
+            "response_text": (
+                batch_service.QUESTIONS[view["missing"][0]]
+                if view["missing"]
+                else view["readback"]
+            ),
+        }
+
+    return write_once(
+        db,
+        actor,
+        data.request_id,
+        f"update_draft:{draft_id}",
+        data.model_dump(mode="json"),
+        operation,
+    )
+
+
+@app.post("/drafts/{draft_id}/confirm")
+def draft_confirm(
+    draft_id: str,
+    data: ConfirmDraft,
+    actor=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    return write_once(
+        db,
+        actor,
+        data.request_id,
+        f"confirm_draft:{draft_id}",
+        data.model_dump(mode="json"),
+        lambda: batch_service.decide_draft(
+            db, actor, draft_id, data.expected_version, data.decision, data.request_id
+        ),
+    )
+
+
+@app.post("/batches/{batch_id}/share")
+def batch_share(
+    batch_id: str,
+    data: VersionRequest,
+    actor=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    return write_once(
+        db,
+        actor,
+        data.request_id,
+        f"share:{batch_id}",
+        data.model_dump(mode="json"),
+        lambda: batch_service.share_batch(
+            db, actor, batch_id, data.expected_version, data.request_id
+        ),
+    )
+
+
+@app.get("/pending")
+def pending(actor=Depends(current_user), db: Session = Depends(get_db)):
+    return [
+        domain.batch_view(db, b)
+        for b in domain.visible_batches(db, actor)
+        if b.acknowledgement == "pending"
+    ]
+
+
+@app.post("/batches/{batch_id}/acknowledge")
+def batch_acknowledge(
+    batch_id: str,
+    data: Acknowledge,
+    actor=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    return write_once(
+        db,
+        actor,
+        data.request_id,
+        f"acknowledge:{batch_id}",
+        data.model_dump(mode="json"),
+        lambda: batch_service.acknowledge(
+            db,
+            actor,
+            batch_id,
+            data.expected_version,
+            data.snapshot_hash,
+            data.decision,
+            data.request_id,
+        ),
+    )
+
+
+@app.post("/voice/turn")
+def voice_turn(data: Turn, actor=Depends(current_user), db: Session = Depends(get_db)):
+    return write_once(
+        db,
+        actor,
+        data.request_id,
+        "voice_turn",
+        data.model_dump(mode="json"),
+        lambda: process_turn(db, actor, data),
+    )
+
+
+@app.get("/voice/threads/{thread_id}")
+def thread_read(
+    thread_id: str, actor=Depends(current_user), db: Session = Depends(get_db)
+):
+    context = db.get(Conversation, (actor.id, thread_id))
+    draft = (
+        batch_service.get_draft(db, actor, context.draft_id)
+        if context and context.draft_id
+        else None
+    )
+    return {
+        "draft": (
+            batch_service.draft_view(db, draft)
+            if draft and draft.status not in ["committed", "cancelled"]
+            else None
+        )
+    }

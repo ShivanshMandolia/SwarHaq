@@ -23,6 +23,13 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  NewBatch,
+  DraftReview,
+  BatchActions,
+  Composer,
+} from "@/components/batch-workflow";
+import { useWorkflow } from "@/lib/workflow";
+import {
   api,
   money,
   type Batch,
@@ -42,9 +49,20 @@ export default function Home() {
     [busy, setBusy] = useState(false),
     [email, setEmail] = useState("worker@swarhaq.demo"),
     [password, setPassword] = useState("WorkerDemo123!");
-  const [command, setCommand] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const workflow = useWorkflow(user, refresh, (batch) => {
+    setSelected(batch);
+    setTab("work");
+    setShowNew(false);
+  });
   async function refresh() {
-    setData(await api("/dashboard"));
+    const current = await api<Dashboard>("/dashboard");
+    setData(current);
+    setSelected((previous) =>
+      previous
+        ? current.batches.find((b) => b.id === previous.id) || null
+        : null,
+    );
     setCaps(await api("/capabilities"));
   }
   useEffect(() => {
@@ -68,6 +86,7 @@ export default function Home() {
         }),
       );
       await refresh();
+      window.scrollTo({ top: 0 });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -76,10 +95,13 @@ export default function Home() {
   }
   async function logout() {
     await api("/auth/logout", { method: "POST" });
+    if (user) sessionStorage.removeItem(`swarhaq-thread-${user.id}`);
     setUser(null);
     setData(null);
     setSelected(null);
     setTab("work");
+    setShowNew(false);
+    setError("");
   }
   const worker = user?.role === "worker";
   const nav = worker
@@ -291,7 +313,11 @@ export default function Home() {
             My workspace <span>/</span> {nav.find((n) => n.id === tab)?.label}
           </span>
           <span className="demo-indicator">Fictional demo data</span>
-          <button className="mobile-logout" aria-label="Sign out" onClick={logout}>
+          <button
+            className="mobile-logout"
+            aria-label="Sign out"
+            onClick={logout}
+          >
             <LogOut size={19} />
           </button>
         </header>
@@ -328,6 +354,31 @@ export default function Home() {
             <p role="alert" className="error">
               {error}
             </p>
+          )}
+          {workflow.error && (
+            <div role="alert" className="error">
+              {workflow.error}{" "}
+              {workflow.draft && (
+                <Button
+                  variant="ghost"
+                  disabled={workflow.busy}
+                  onClick={workflow.reloadDraft}
+                >
+                  Reload current draft
+                </Button>
+              )}
+            </div>
+          )}
+          {workflow.message && (
+            <p className="workflow-message" role="status">
+              {workflow.message}
+            </p>
+          )}
+          {showNew && worker && (
+            <NewBatch workflow={workflow} onClose={() => setShowNew(false)} />
+          )}
+          {!showNew && workflow.draft && worker && (
+            <DraftReview draft={workflow.draft} workflow={workflow} />
           )}
           {selected ? (
             <section className="panel detail">
@@ -368,6 +419,12 @@ export default function Home() {
                   represented.
                 </p>
               )}
+              <BatchActions
+                batch={selected}
+                user={user}
+                workflow={workflow}
+                onUpdated={setSelected}
+              />
             </section>
           ) : (
             <>
@@ -444,14 +501,20 @@ export default function Home() {
                           : "Every batch has its own terms and its own story."}
                       </p>
                     </div>
-                    <Button
-                      variant="outline"
-                      disabled
-                      title="Pending · Phase 2"
-                    >
-                      <Plus size={17} />
-                      New batch <small>Phase 2</small>
-                    </Button>
+                    {worker && (
+                      <Button
+                        variant="outline"
+                        disabled={workflow.busy}
+                        onClick={() => {
+                          setShowNew(true);
+                          setSelected(null);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                      >
+                        <Plus size={17} />
+                        New batch
+                      </Button>
+                    )}
                   </div>
                   <div className="batch-list">
                     {data?.batches
@@ -590,33 +653,11 @@ export default function Home() {
             <span>Phases {caps?.phase === 2 ? "1–2" : "1"} · SwarHaq</span>
           </footer>
         </main>
-        <section className="composer" aria-label="Voice and text commands">
-          <div className="composer-heading">
-            <AudioLines size={20} />
-            <strong>Your voice, a clear record</strong>
-            <span>{caps?.ai_status || "AI enhancement: key not set"}</span>
-          </div>
-          <label className="sr-only" htmlFor="command">
-            Command · dictate with Wispr Flow or type
-          </label>
-          <div className="composer-input">
-            <textarea
-              id="command"
-              rows={2}
-              placeholder="Dictate with Wispr Flow, or type your work details…"
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-            />
-            <Button disabled title="Command processing · Pending Phase 2">
-              <Send size={18} />
-              Send
-            </Button>
-          </div>
-          <p>
-            Focus this field → dictate → review → Send. Commands become
-            available in Phase 2.
-          </p>
-        </section>
+        <Composer
+          workflow={workflow}
+          role={user.role}
+          aiStatus={caps?.ai_status || "AI enhancement: key not set"}
+        />
       </div>
     </div>
   );

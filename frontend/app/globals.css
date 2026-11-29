@@ -1,8 +1,123 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-.mobile-logout { display: none; }
-@media (max-width: 760px) { .mobile-logout { display: grid; place-items: center; min-width: 44px; min-height: 44px; border: 0; background: transparent; color: #126451; } }
+.workflow-message {
+  background: #eaf3ee;
+  border-left: 3px solid #126451;
+  border-radius: 5px;
+  padding: 16px 18px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.draft-panel {
+  border-color: #9ebbaa;
+  box-shadow: 0 2px 16px #143e3110;
+}
+.draft-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 18px 0;
+}
+.draft-summary strong {
+  font-size: 25px;
+  letter-spacing: -0.6px;
+}
+.draft-summary small {
+  color: #5c6e69;
+  font-size: 13px;
+}
+.readback {
+  background: #f4f7f4;
+  padding: 17px;
+  border-radius: 8px;
+  font-size: 15px;
+  line-height: 1.8;
+}
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+}
+.form-grid label {
+  margin: 10px 0;
+}
+.optional {
+  font-weight: 400;
+  color: #5c6e69;
+  font-size: 12px;
+}
+.draft-editor {
+  border-top: 1px solid #dfe8e3;
+  margin-top: 23px;
+  padding-top: 3px;
+}
+.share-review {
+  border-top: 1px solid #dfe8e3;
+  padding-top: 5px;
+  margin-top: 25px;
+}
+.checkbox-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 400;
+}
+.checkbox-label input {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: #126451;
+}
+select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%235c6e69' stroke-width='1.6'%3E%3Cpath d='m5 8 5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  padding-right: 40px !important;
+}
+@media (max-width: 480px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .action-row > .button {
+    flex-grow: 1;
+  }
+  .draft-summary {
+    gap: 8px;
+  }
+  .draft-summary strong {
+    font-size: 22px;
+  }
+  .workspace {
+    padding-bottom: 300px;
+  }
+}
+.mobile-logout {
+  display: none;
+}
+@media (max-width: 760px) {
+  .mobile-logout {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    border: 0;
+    background: transparent;
+    color: #126451;
+  }
+}
 :root {
   --ink: #172e2b;
   --muted: #5c6e69;

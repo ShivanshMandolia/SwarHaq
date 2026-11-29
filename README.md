@@ -60,3 +60,64 @@ The agent proposes fields. Deterministic services enforce permissions, versions 
 | scripts/ | Startup and smoke checks |
 
 See [PROJECT_SPEC.md](PROJECT_SPEC.md), [ROADMAP.md](ROADMAP.md), [PROGRESS.md](PROGRESS.md) and [HANDOVER.md](HANDOVER.md) for scope and developer handover. This repository is a hackathon prototype, not a deployed wage or payment service.
+
+## Try the Phase 2 demo
+
+1. Sign in as Shabana. Send `Aslam bhai ne 25 blouse diye, 80 rupaye ek piece, Friday tak. Share batch A104.`
+2. Check the draft: 25 pieces × ₹80 = ₹2,000 **potential**, with the exact deadline and visibility. Send `nahi` separately: nothing is saved.
+3. Send `quantity 25 rate 80`, review again, then send `haan` separately.
+4. Use New batch to prepare B205: 10 blouse at ₹100, a chosen deadline and private visibility. Confirm the readback. It has ₹1,000 potential and zero earned wages.
+5. Sign in as Aslam in another browser profile, or sign out and switch accounts. B205 is hidden. Open A104 from Pending acknowledgements, review the current terms, check the review box and acknowledge or decline. A refusal retains the worker's record.
+
+On an existing database use unused IDs. A104/B205 are intentionally not preseeded. In this release workers record received work; contractors review shared issue terms. Contractor-originated issue proposals are not implemented.
+
+## Tests
+
+From the repository root, with Docker running:
+
+```sh
+docker compose run --rm --no-deps -e TEST_DATABASE_URL=postgresql+psycopg://swarhaq_demo:local_demo_only@db:5432/swarhaq api python -m pytest -q
+python scripts/smoke.py
+```
+
+The PostgreSQL suite creates and removes isolated random test schemas; it does not reset your workspace records. It includes row-lock concurrency checks. If database defaults were changed, adjust `TEST_DATABASE_URL` accordingly.
+
+For fast backend tests on Windows (SQLite test files only):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.\.venv\Scripts\python.exe -m pytest backend/tests -q
+```
+
+Frontend checks:
+
+```sh
+cd frontend
+npm ci
+npm run typecheck
+npm run build
+```
+
+The no-key parser, actor scoping, missing-field questions, yes/no, corrections, stale approvals, duplicate requests, separate contractor decisions and mocked optional-provider failures are covered. Real Wispr Flow dictation and device TTS need a configured device and remain a manual demo check. See [PROGRESS.md](PROGRESS.md) for recorded results.
+
+## Optional provider configuration
+
+No provider account is needed. After choosing a provider and model, copy `.env.example` to `.env` locally and edit these values yourself:
+
+```dotenv
+AI_MODE=auto
+LLM_API_KEY=
+LLM_BASE_URL=https://YOUR-PROVIDER-HOST/v1
+LLM_MODEL=YOUR-MODEL-NAME
+```
+
+Obtain a key from that provider's own developer console; availability of a free tier depends on the provider. The adapter expects an HTTPS OpenAI-compatible Chat Completions endpoint with JSON output. Other APIs need an adapter before use. Restart the API with `docker compose up -d --force-recreate api`. Use `AI_MODE=disabled` to prevent provider calls even when a key is present. Failed or malformed responses fall back to supported deterministic commands, with a visible message. Only the submitted command text is sent for optional extraction; the ledger is not sent to the model.
+
+## Stop, restart or reset
+
+`docker compose down` stops the stack and keeps the database volume. Run `docker compose up --build` again to resume with the same records. The demo seed does not overwrite or duplicate existing records.
+
+To deliberately delete **all local SwarHaq demo records** and start fresh on Windows, run `./scripts/reset-demo.ps1`; it asks for confirmation before removing this Compose project's volume. A clean clone in a different directory uses a separate default Compose project/volume.
+
+Local HTTP and demo passwords are intended for fictional hackathon data. Public production hosting, real account registration/recovery, login abuse protection, retention and sharing revocation require later deployment work. No production-readiness or measured worker impact is claimed.

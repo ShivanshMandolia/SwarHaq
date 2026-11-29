@@ -1,0 +1,172 @@
+"""Bounded, documented commands, not general-language understanding."""
+
+import re
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
+
+NUMBERS = {
+    "twenty five": "25",
+    "twenty-five": "25",
+    "pachis": "25",
+    "pachees": "25",
+    "पच्चीस": "25",
+    "eighty": "80",
+    "assi": "80",
+    "अस्सी": "80",
+    "hundred": "100",
+    "sau": "100",
+    "सौ": "100",
+    "ten": "10",
+    "dus": "10",
+    "दस": "10",
+    "nineteen": "19",
+    "उन्नीस": "19",
+    "बीस": "20",
+    "twenty": "20",
+    "bees": "20",
+}
+DAYS = {
+    "monday": 0,
+    "somvar": 0,
+    "सोमवार": 0,
+    "tuesday": 1,
+    "मंगलवार": 1,
+    "wednesday": 2,
+    "बुधवार": 2,
+    "thursday": 3,
+    "गुरुवार": 3,
+    "friday": 4,
+    "shukravar": 4,
+    "शुक्रवार": 4,
+    "saturday": 5,
+    "शनिवार": 5,
+    "sunday": 6,
+    "रविवार": 6,
+}
+
+
+def normalize(text):
+    text = text.lower().translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+    for word, number in NUMBERS.items():
+        text = re.sub(r"(?<!\w)" + re.escape(word) + r"(?!\w)", number, text)
+    return text.strip()
+
+
+def parse(text, missing=None, today=None):
+    original, text = text, normalize(text)
+    today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    bare = text.strip(" .!?।")
+    if bare in ["haan", "han", "yes", "हाँ", "हां"]:
+        return {"intent": "confirm", "fields": {}}
+    if bare in ["nahi", "nahin", "no", "नहीं", "नही"]:
+        return {"intent": "deny", "fields": {}}
+    if bare in ["cancel", "radd", "रद्द"]:
+        return {"intent": "cancel", "fields": {}}
+    query = re.search(r"\b(show|list|balance|hisaab|dikhao|query)\b|हिसाब|दिखाओ", text)
+    ref = re.search(r"\b([a-z][a-z0-9-]*\d[a-z0-9-]*)\b", text)
+    if query:
+        return {
+            "intent": "query",
+            "fields": {},
+            "batch_ref": ref[1].upper() if ref else None,
+        }
+    fields = {}
+    alias = re.search(r"\b(?:batch\s+)?([ab]\d{3}|w[a-f0-9]{10})\b", text)
+    if alias:
+        fields["batch_id"] = alias[1].upper()
+    for item in [
+        "blouse",
+        "kurta",
+        "shirt",
+        "embroidery",
+        "ब्लाउज",
+        "कुर्ता",
+        "कमीज",
+        "कढ़ाई",
+    ]:
+        if item in text:
+            fields["item"] = {
+                "ब्लाउज": "blouse",
+                "कुर्ता": "kurta",
+                "कमीज": "shirt",
+                "कढ़ाई": "embroidery",
+            }.get(item, item)
+            break
+    quantity = re.search(
+        r"(?:quantity|qty|pieces|count|मात्रा)\s*(?:to|is|=|:)?\s*(-?\d+(?:\.\d+)?)",
+        text,
+    ) or re.search(
+        r"(?<![\w.-])(-?\d+(?:\.\d+)?)\s*(?:blouses?|kurtas?|shirts?|pieces?|पीस|ब्लाउज|कुर्ता)",
+        text,
+    )
+    rate = re.search(
+        r"(?:rate|दर)\s*(?:to|is|=|:)?\s*(-?\d+(?:\.\d+)?)", text
+    ) or re.search(
+        r"(?<![\w.-])(-?\d+(?:\.\d+)?)\s*(?:rupees?|rupaye|rupee|rs\b|रुपये|रुपए|रुपया)",
+        text,
+    )
+    if not rate:
+        rate = re.search(r"(?:₹|rs\.?\s*)(-?\d+(?:\.\d+)?)", text) or re.search(
+            r"(?<![\w.-])(-?\d+(?:\.\d+)?)\s*(?:per piece|ek piece|a piece)", text
+        )
+    if quantity:
+        q = Decimal(quantity[1])
+        if q != q.to_integral_value():
+            return {
+                "intent": "invalid",
+                "fields": {},
+                "error": "Quantity must be a whole number.",
+            }
+        fields["quantity"] = int(q)
+    if rate:
+        r = Decimal(rate[1]) * 100
+        if r != r.to_integral_value():
+            return {
+                "intent": "invalid",
+                "fields": {},
+                "error": "Rate must have at most two decimal places.",
+            }
+        fields["rate_paise"] = int(r)
+    iso = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
+    if iso:
+        fields["due_date"] = iso[1]
+    elif re.search(r"\b(tomorrow|kal)\b|कल", text):
+        fields["due_date"] = str(today + timedelta(days=1))
+    elif re.search(r"\btoday\b|आज", text):
+        fields["due_date"] = str(today)
+    else:
+        for name, weekday in DAYS.items():
+            if re.search(r"(?<!\w)" + name + r"(?!\w)", text):
+                offset = (weekday - today.weekday()) % 7
+                if "next " + name in text and offset == 0:
+                    offset = 7
+                fields["due_date"] = str(today + timedelta(days=offset))
+                break
+    if re.search(r"\b(private|privately|only me|mere liye|sirf mere)\b|निजी", text):
+        fields["visibility"] = "private"
+    elif re.search(r"\b(share|shared)\b|साझा", text):
+        fields["visibility"] = "shared"
+    notes = re.search(r"(?:material notes?|notes?|सामग्री)\s*:\s*(.+)", original, re.I)
+    if notes:
+        fields["material_notes"] = notes[1].strip()
+    # A bare answer is allowed only against the current missing numeric field.
+    if missing in ["quantity", "rate_paise"] and re.fullmatch(r"\d+(?:\.\d+)?", bare):
+        number = Decimal(bare) * (100 if missing == "rate_paise" else 1)
+        if number != number.to_integral_value():
+            return {
+                "intent": "invalid",
+                "fields": {},
+                "error": "Use whole pieces and at most two decimal places for rupees.",
+            }
+        fields[missing] = int(number)
+    intent = (
+        "issue"
+        if fields
+        else (
+            "deny"
+            if re.match(r"^(nahi|nahin|no|नहीं|नही)(?:\s|[,।.!])", text)
+            else "unknown"
+        )
+    )
+    return {"intent": intent, "fields": fields, "normalized": text}

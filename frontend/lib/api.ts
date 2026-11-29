@@ -29,6 +29,7 @@ export type User = {
   email: string;
 };
 export type Batch = {
+  snapshot_hash: string;
   id: string;
   worker_id: string;
   worker: string;

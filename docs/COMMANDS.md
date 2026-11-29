@@ -1,5 +1,55 @@
 # Commands
 
-Phase 1: command field preview; execution Pending · Phase 2.
+Focus the standard command field, dictate with the external Wispr Flow application, wait for insertion, review and press **Send**. Typing follows the same LangGraph path. Text insertion alone never executes anything. This is a bounded parser, not general conversation.
 
-The final Phase 2 command reference will be added after the foundation passes its acceptance checks.
+## Worker commands without a key
+
+```text
+Aslam bhai ne 25 blouse diye, 80 rupaye ek piece, Friday tak. Share batch A104.
+Aslam gave 25 blouse, rate 80 rupees, Friday. Private.
+अस्लम ने पच्चीस ब्लाउज दिए, अस्सी रुपये, शुक्रवार तक
+```
+
+The first turn prepares a draft. Default visibility is private. To use a specific ID, say `batch A104` or `batch B205`; otherwise the first available A104/B205 alias is assigned, then generated IDs. The form supports any valid unused batch ID.
+
+Respond in **separate submitted turns**:
+
+| Turn | Effect |
+| --- | --- |
+| `haan`, `yes`, `हाँ` | Confirms the current exact ready draft ID/version |
+| `nahi`, `no`, `नहीं` | Pauses, saves nothing and invalidates the old approval version |
+| `quantity 19` | Changes only the pending quantity and reads back again |
+| `rate 90` | Changes only the pending rate (rupees), with fresh readback |
+| `due 2026-12-10` | Changes the pending deadline |
+| `nahi, quantity 25 rate 80` | Revises the proposal; does not save it |
+| `private` / `share` | Changes pending visibility, then requires fresh confirmation |
+| `notes: cotton pieces and matching thread` | Sets material notes; put notes at the end |
+| `cancel` | Cancels the draft without creating a batch |
+| `New batch B205 Aslam 10 blouse rate 100 rupees Friday private` | Starts a separate draft; explicitly abandons any current uncommitted proposal |
+
+A paused draft must be corrected and read back before `haan` can commit. For a missing numeric field, a bare answer such as `80` is supported when the current question asks for rate. Answer a missing contractor with `Aslam`. The manual correction form is available for unsupported expressions and arbitrary item names.
+
+Supported item words: blouse, kurta, shirt, embroidery and their documented Hindi equivalents. Digits, Devanagari digits and a small number vocabulary (25/pachis/pachees/पच्चीस, 80/assi/अस्सी, 10/dus/दस, 100/sau/सौ, 19/nineteen/उन्नीस, 20/bees/बीस) are supported. This does not claim unrestricted Hindi language understanding.
+
+Dates: ISO `YYYY-MM-DD`, English weekdays, Friday/shukravar/शुक्रवार, Hindi weekdays, `today`/`आज`, `tomorrow`/`kal`/`कल`. Weekdays mean the nearest such day including today, in Asia/Kolkata. The exact ISO date appears in the readback. Named times like “next week” and ambiguous past dates require the form.
+
+Rates accept at most two decimal rupee digits and become integer paise. Quantities must be positive whole pieces. Zero, negative and out-of-range values are rejected.
+
+## Queries for both roles
+
+```text
+show A104
+show S001
+list batches
+mera hisaab dikhao
+```
+
+Queries use authorized backend data. A contractor cannot query a private batch or create a worker's record. Contractor issue acknowledgement/decline uses the reviewed batch screen, never a worker's spoken claim of approval.
+
+## API clients
+
+`POST /api/voice/turn` takes `text`, `thread_id` and `request_id`. Corrections and approval additionally require `draft_id` and `expected_version` from the current response. Keep the same request ID and exact body after an uncertain network result. Changing the body requires a new ID. Stale versions return 409, with no mutation.
+
+Pending drafts are stored in PostgreSQL by actor and thread. The browser stores only the opaque thread pointer in sessionStorage and clears it on sign-out. Sign back in to start a new thread; offline text recovery and richer context are Pending · Phase 9.
+
+Browser Read aloud is opt-in. Text is always visible. Device Hindi voice availability and real Wispr Flow insertion must be tested on a configured device; neither is required to start the website.
