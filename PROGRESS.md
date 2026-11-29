@@ -14,16 +14,21 @@ Verified 30 November 2026:
 
 Limitations: external Wispr Flow and intended-worker usability are not tested. Write workflows remain Pending until their assigned phases. Demo authentication is not public-production account provisioning.
 
-## Phase 2 — implemented; final clean-clone gate in progress
+## Phase 2 — complete
 
 Completed: real worker-owned batches with unique IDs, integer-paise rates, dates, material notes and versioned terms; private/shared visibility; manual form and one LangGraph workflow using the same domain services; bounded Hindi/Hinglish/English commands, one-field clarification, quantity/rate/date corrections, separate haan/nahi/cancel, exact actor/draft/version approval; explicit sharing and exact-version/hash contractor acknowledgement/decline; persisted conversations, append-only PostgreSQL business events, transactional replay protection and opt-in browser readback.
 
-Verified so far on 30 November 2026:
+Verified on 30 November 2026:
 - Fast backend suite: 20 passed, 2 PostgreSQL-only concurrency tests skipped; two upstream deprecation warnings.
-- PostgreSQL suite before the four additional LLM/other-actor boundary tests: 18 passed, including concurrent confirmation replay and competing acknowledgement decisions. Final full PostgreSQL run pending below.
-- TypeScript passed; production Docker build passed. A final clean-clone build will validate the exact release source.
+- Full PostgreSQL suite from the clean release clone: **22 passed**, including real row-lock concurrency, provider failure/malformed-field boundaries and other worker/contractor scoping; two upstream deprecation warnings only.
+- TypeScript and production Docker build passed on the exact release source in a fresh local Git clone with no `.env`. All web/api/db services became healthy on port 3000. `LLM_API_KEY` was confirmed absent and Alembic revision was 002.
 - Browser at desktop and narrow mobile widths: A104 25 × ₹80 draft, separate nahi, correction/readback and separate haan; B205 10 × ₹100 created privately through manual form; contractor sees only A104/S001, reviews exact snapshot and acknowledges A104. A104 has zero new earned wages. No horizontal overflow in the narrow batch detail view.
 - Optional-provider failure and malicious/invalid field tests use mocks; no real API key or provider call was used.
+- Clean-clone `scripts/smoke.py`: passed both accounts, same-origin proxy, seed reads and private-record filtering.
+- Clean-clone `scripts/e2e_phase2.py`: passed real HTTP A104/B205 creation, no/yes, correction, stale denial, exact duplicate replay, private B205 access denial, explicit share, separate decline and acknowledgement, and unchanged zero earned wages for new batches.
+- Full isolated stack shutdown/recreation without deleting its volume, then `scripts/e2e_phase2.py --verify` and smoke: passed. Batch quantities, rates, approvals/refusal, money and permissions survived; seed did not duplicate or overwrite data.
+- PostgreSQL trigger rejected `UPDATE events SET type=type`, confirming append-only enforcement. No event changed.
+- GitHub push access verified with a dry run before publication. Phase 1 and Phase 2 have separate implementation commits; final verification notes are a separate documentation commit. Stable phase tags mark each milestone.
 
 Known limits: user has not named the optional provider/model; real Wispr Flow insertion and device audio are manual checks. Parser is intentionally bounded. No contractor-originated issue proposal, committed-term edit, sharing revocation, real account provisioning or offline draft recovery is claimed. Phases 3–11 stay Pending.
 
