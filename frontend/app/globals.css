@@ -379,7 +379,7 @@ p {
 .workspace {
   margin-left: 252px;
   width: calc(100% - 252px);
-  padding-bottom: 185px;
+  padding-bottom: calc(var(--composer-height, 240px) + 16px);
 }
 .topbar {
   height: 75px;
@@ -706,6 +706,44 @@ p {
   font-size: 11px;
   color: var(--muted);
   margin: 7px 0 0;
+}
+.speech-settings {
+  margin-top: 8px;
+}
+.speech-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.speech-controls label {
+  margin: 0;
+  font-size: 13px;
+}
+.speech-controls select {
+  width: auto;
+  min-height: 44px;
+  padding-block: 5px;
+  margin: 0 4px 0 0;
+  font-size: 14px;
+}
+.speech-controls .speech-button {
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.composer .speech-fallback {
+  color: var(--ink);
+  font-size: 12px;
+}
+.speech-details {
+  margin-top: 10px;
+}
+.speech-details p {
+  margin-bottom: 8px;
+}
+.readback {
+  overflow-wrap: anywhere;
 }
 .detail-grid {
   display: grid;
@@ -1107,7 +1145,7 @@ select {
   .workspace {
     margin: 0;
     width: 100%;
-    padding-bottom: 260px;
+    padding-bottom: calc(var(--composer-height, 240px) + 85px);
   }
   .composer {
     left: 0;

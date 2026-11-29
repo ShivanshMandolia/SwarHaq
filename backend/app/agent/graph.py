@@ -1,9 +1,9 @@
 from typing import Any, TypedDict
-from fastapi import HTTPException
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 from .. import batches, domain
 from ..models import Conversation, User
+from ..guidance import GuidanceError, amount, guide, navigation_guidance
 from .parser import parse, normalize
 from .llm import extract
 
@@ -89,8 +89,10 @@ def extract_fields(state):
     )
     if active and not is_new:
         if turn.draft_id != active.id or turn.expected_version is None:
-            raise HTTPException(
-                409, "Select the current draft and version before correcting it."
+            raise GuidanceError(
+                409,
+                "Load the current draft before correcting it.",
+                "सुधार करने से पहले मौजूदा मसौदा खोलें।",
             )
         draft = batches.update_draft(
             db, actor, active.id, turn.expected_version, state["fields"]
@@ -116,18 +118,12 @@ def validate(state):
 
 
 def clarify(state):
-    draft = batches.draft_view(state["runtime"]["db"], state["active"])
-    return {
-        "result": {
-            "draft": draft,
-            "response_text": batches.QUESTIONS[state["missing"][0]],
-        }
-    }
+    return readback(state)
 
 
 def readback(state):
     draft = batches.draft_view(state["runtime"]["db"], state["active"])
-    return {"result": {"draft": draft, "response_text": draft["readback"]}}
+    return {"result": batches.draft_response(draft)}
 
 
 def wait_confirmation(state):
@@ -139,8 +135,10 @@ def wait_confirmation(state):
             or turn.draft_id != active.id
             or turn.expected_version is None
         ):
-            raise HTTPException(
-                409, "There is no matching draft to confirm. Review a draft first."
+            raise GuidanceError(
+                409,
+                "There is no matching draft to confirm. Review a draft first.",
+                "पुष्टि के लिए यह मसौदा नहीं मिला। पहले मौजूदा मसौदा जाँचें।",
             )
     return {}
 
@@ -160,17 +158,47 @@ def query(state):
     ref = state["parsed"].get("batch_ref")
     if ref:
         row = domain.batch_view(db, domain.get_batch(db, actor, ref))
+        details = {
+            "en": f"Batch {ref} has {row['quantity']} pieces at {amount(row['rate_paise'], 'en')} per piece. Potential value is separate from confirmed wages.",
+            "hi": f"बैच {ref} में {row['quantity']} पीस हैं। दर प्रति पीस {amount(row['rate_paise'], 'hi')} है। संभावित कमाई और पुष्टि हुई मज़दूरी अलग हैं।",
+        }
+        guidance = guide(
+            "Batch details are open. Review the terms on screen.",
+            "बैच का विवरण खुल गया है। स्क्रीन पर शर्तें जाँचें।",
+            details=details,
+        )
         return {
             "result": {
                 "batch": row,
-                "response_text": f"{ref}: {row['quantity']} {row['item']}, rate {row['rate_paise']//100}.{row['rate_paise']%100:02} rupees. Potential value is separate from confirmed wages.",
+                "response_text": details["en"],
+                "guidance": guidance,
             }
         }
     view = domain.dashboard(db, actor)
     totals = view["totals"]
+    payable, received, balance = (
+        totals[key] for key in ["payable_paise", "received_paise", "balance_paise"]
+    )
+    details = {
+        "en": f"You have {len(view['batches'])} visible batches. Confirmed payable: {amount(payable, 'en')}. Received: {amount(received, 'en')}. Confirmed outstanding: {amount(balance, 'en')}.",
+        "hi": f"आपके पास {len(view['batches'])} बैच हैं। पुष्टि हुई मज़दूरी {amount(payable, 'hi')}। प्राप्त भुगतान {amount(received, 'hi')}। पुष्टि हुई बाकी रकम {amount(balance, 'hi')}।",
+    }
+    guidance = guide(
+        "Your totals are ready. Use Read details aloud when you are in a private place.",
+        "आपका हिसाब तैयार है। अकेले में विवरण सुनें दबाएं।",
+        details=details,
+    )
+    return {"result": {"response_text": details["en"], "guidance": guidance}}
+
+
+def navigate(state):
+    section = state["parsed"]["section"]
+    guidance = navigation_guidance(state["runtime"]["actor"].role, section)
     return {
         "result": {
-            "response_text": f"You have {len(view['batches'])} visible batches. Confirmed payable {totals['payable_paise']//100}.{totals['payable_paise']%100:02} rupees; received {totals['received_paise']//100}.{totals['received_paise']%100:02}; outstanding {totals['balance_paise']//100}.{totals['balance_paise']%100:02} rupees. Potential is not earned wages."
+            "navigation": section,
+            "response_text": guidance["text"]["en"],
+            "guidance": guidance,
         }
     }
 
@@ -178,10 +206,16 @@ def query(state):
 def respond(state):
     result = dict(state.get("result") or {})
     if not result:
-        result["response_text"] = state["parsed"].get(
-            "error",
-            "Try: Aslam gave 25 blouse, rate 80 rupees, Friday. Or use the New batch form. Returns, payments and evidence are Pending.",
+        guidance = guide(
+            state["parsed"].get(
+                "error",
+                "I did not understand. Try listing batches, say help, or choose an option in the menu.",
+            ),
+            state["parsed"].get(
+                "error_hi", "कमांड समझ नहीं आई। बैच की सूची माँगें, मदद कहें या मेन्यू से विकल्प चुनें।"
+            ),
         )
+        result = {"response_text": guidance["text"]["en"], "guidance": guidance}
     if state.get("active") and "draft" not in result:
         result["draft"] = batches.draft_view(state["runtime"]["db"], state["active"])
     result["interpretation"] = (
@@ -199,6 +233,7 @@ def route(state):
         "deny": "wait_confirmation",
         "cancel": "wait_confirmation",
         "query": "query",
+        "navigate": "navigate",
     }.get(state["intent"], "respond")
 
 
@@ -214,6 +249,7 @@ for name, node in [
     ("wait_confirmation", wait_confirmation),
     ("execute", execute),
     ("query", query),
+    ("navigate", navigate),
     ("respond", respond),
 ]:
     workflow.add_node(name, node)
@@ -233,6 +269,7 @@ workflow.add_conditional_edges(
 )
 workflow.add_edge("execute", "respond")
 workflow.add_edge("query", "respond")
+workflow.add_edge("navigate", "respond")
 workflow.add_edge("respond", END)
 graph = workflow.compile()
 

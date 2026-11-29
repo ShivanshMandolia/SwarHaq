@@ -52,4 +52,10 @@ Queries use authorized backend data. A contractor cannot query a private batch o
 
 Pending drafts are stored in PostgreSQL by actor and thread. The browser stores only the opaque thread pointer in sessionStorage and clears it on sign-out. Sign back in to start a new thread; offline text recovery and richer context are Pending · Phase 9.
 
-Browser Read aloud is opt-in. Text is always visible. Device Hindi voice availability and real Wispr Flow insertion must be tested on a configured device; neither is required to start the website.
+## Spoken navigation and playback
+
+Use `open my money`, `mera hisaab kholo`, or `मेरा हिसाब खोलो` to open the money view. `open my work`, `open my records`, and `help` guide workers to the corresponding screens. Contractors can say `open issued work`, `open acknowledgements`, or `open workers`. Menu selections also give guidance. A balance query such as `mera hisaab dikhao` returns the balance and offers its details for explicit playback.
+
+Use Language to select English or Hindi. The input still accepts supported Hinglish commands. Turn voice on to hear general prompts. Replay repeats the general prompt and Stop cancels the current playback. To consent to hearing sensitive details, select Read details aloud each time you want them spoken. This uses a matching local voice. Audio starts muted on sign-in. The selected language is remembered per account on the device.
+
+The full text stays visible when the browser has no matching voice. Real Wispr Flow insertion and device audio can be checked on a configured device without changing the backend.

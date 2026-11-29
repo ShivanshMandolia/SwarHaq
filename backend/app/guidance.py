@@ -1,0 +1,197 @@
+"""Validated responses have public audio and optional, consent-gated details."""
+
+from calendar import month_name
+from datetime import date
+
+from fastapi import HTTPException
+
+
+def guide(en, hi, *, details=None):
+    return {"text": {"en": en, "hi": hi}, "details": details}
+
+
+class GuidanceError(HTTPException):
+    def __init__(self, status, en, hi):
+        super().__init__(status, en)
+        self.guidance = guide(en, hi)
+
+
+QUESTIONS = {
+    "contractor_id": guide(
+        "Which contractor? Say Aslam or choose a contractor in the form.",
+        "कौन से ठेकेदार? असलम कहें या फ़ॉर्म में ठेकेदार चुनें।",
+    ),
+    "item": guide(
+        "What kind of work? Say blouse, for example.", "किस तरह का काम है? जैसे, ब्लाउज़ कहें।"
+    ),
+    "quantity": guide(
+        "How many pieces? Say the number of pieces.", "कितने पीस हैं? पीस की संख्या बताएं।"
+    ),
+    "rate_paise": guide(
+        "What is the rate per piece? Say the amount in rupees.",
+        "एक पीस की दर क्या है? रकम रुपये में बताएं।",
+    ),
+    "due_date": guide(
+        "When is the work due? Say a weekday or enter the date in the form.",
+        "काम कब देना है? सप्ताह का दिन बताएं या फ़ॉर्म में तारीख डालें।",
+    ),
+}
+
+REVIEW = guide(
+    "Review the draft. To hear the terms in private, choose Read details aloud. Send yes or haan to save, or no or nahi to make a correction.",
+    "मसौदा जाँचें। अकेले में शर्तें सुनने के लिए विवरण सुनें दबाएं। सहेजने के लिए हाँ या सुधार करने के लिए नहीं भेजें।",
+)
+PAUSED = guide(
+    "Nothing was saved. Correct the quantity, rate, date or who can see it. Then review the draft again.",
+    "रिकॉर्ड सहेजा नहीं गया। संख्या, दर, तारीख या रिकॉर्ड देखने की अनुमति सुधारें। फिर मसौदा दोबारा जाँचें।",
+)
+CANCELLED = guide(
+    "Draft cancelled. No batch was created.", "मसौदा रद्द कर दिया गया। बैच नहीं बनाया गया।"
+)
+
+
+def amount(paise, language):
+    rupees, remainder = divmod(abs(paise), 100)
+    if language == "hi":
+        return f"{'ऋण ' if paise < 0 else ''}{rupees} रुपये" + (
+            f" और {remainder} पैसे" if remainder else ""
+        )
+    return f"{'minus ' if paise < 0 else ''}{rupees} rupees" + (
+        f" and {remainder} paise" if remainder else ""
+    )
+
+
+HINDI_MONTHS = "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर".split()
+HINDI_ITEMS = {
+    "blouse": "ब्लाउज़",
+    "kurta": "कुर्ता",
+    "shirt": "कमीज़",
+    "embroidery": "कढ़ाई",
+}
+
+
+def draft_guidance(fields, missing, status, contractor, potential):
+    if status == "paused":
+        return PAUSED
+    if status == "cancelled":
+        return CANCELLED
+    if status == "committed":
+        return saved_batch(fields["visibility"] == "shared")
+    if missing:
+        return QUESTIONS[missing[0]]
+    deadline = date.fromisoformat(fields["due_date"])
+    count, rate = fields["quantity"], fields["rate_paise"]
+    item = fields["item"]
+    notes = fields["material_notes"]
+    shared = fields["visibility"] == "shared"
+    return {
+        **REVIEW,
+        "details": {
+            "en": (
+                f"{count} pieces of {item} at {amount(rate, 'en')} per piece. "
+                f"Due {deadline.day} {month_name[deadline.month]} {deadline.year}. "
+                f"Potential earnings: {amount(potential, 'en')}. Contractor: {contractor}. "
+                f"Material notes: {notes or 'none'}. "
+                f"{'Share for contractor review.' if shared else 'Save privately.'} "
+                f"{REVIEW['text']['en']}"
+            ),
+            "hi": (
+                f"{HINDI_ITEMS.get(item.lower(), item)} के {count} पीस। दर प्रति पीस {amount(rate, 'hi')}। "
+                f"देने की तारीख {deadline.day} {HINDI_MONTHS[deadline.month - 1]} {deadline.year} है। "
+                f"संभावित कमाई {amount(potential, 'hi')}। ठेकेदार: {contractor}। "
+                f"सामग्री का विवरण: {notes or 'कोई नहीं'}। "
+                f"{'ठेकेदार की समीक्षा के लिए साझा करें।' if shared else 'रिकॉर्ड अपने पास निजी रखें।'} "
+                f"{REVIEW['text']['hi']}"
+            ),
+        },
+    }
+
+
+def saved_batch(shared):
+    if shared:
+        return guide(
+            "Batch saved and sent for contractor review. Check its status in My Work.",
+            "बैच सहेजा गया और ठेकेदार की समीक्षा के लिए भेज दिया गया। स्थिति मेरा काम में देखें।",
+        )
+    return guide(
+        "Batch saved privately. Open My Records to see it.",
+        "बैच निजी रूप से सहेजा गया। इसे देखने के लिए मेरे रिकॉर्ड खोलें।",
+    )
+
+
+SHARED = guide(
+    "Batch shared. It is waiting for the contractor to review it.",
+    "बैच साझा कर दिया गया। अब ठेकेदार की समीक्षा बाकी है।",
+)
+ACKNOWLEDGED = guide(
+    "Your acknowledgement was saved. Open Issued Work to see the updated record.",
+    "आपकी पुष्टि सहेज ली गई। नया रिकॉर्ड देखने के लिए दिया हुआ काम खोलें।",
+)
+DECLINED = guide(
+    "Your decline was saved. The worker's record is still available to them.",
+    "आपकी असहमति सहेज ली गई। कामगार का रिकॉर्ड उनके पास है।",
+)
+
+
+NAVIGATION = {
+    "worker": {
+        "work": guide(
+            "My Work shows your batches. Select a batch to review its terms, or choose New batch.",
+            "मेरा काम में आपके बैच हैं। शर्तें देखने के लिए बैच चुनें या नया बैच खोलें।",
+        ),
+        "money": guide(
+            "My Money shows potential earnings and confirmed wages separately. Scroll down for pending and disputed amounts.",
+            "मेरा हिसाब में संभावित कमाई और पुष्टि हुई मज़दूरी अलग हैं। बाकी और विवादित रकम के लिए नीचे जाएं।",
+        ),
+        "records": guide(
+            "My Records lists saved batches. Select one to open its details.",
+            "मेरे रिकॉर्ड में सहेजे गए बैच हैं। विवरण देखने के लिए कोई बैच चुनें।",
+        ),
+        "new": guide(
+            "Choose a contractor, then enter the work type, number of pieces, rate and deadline. Select Review draft when you are ready.",
+            "ठेकेदार चुनें, फिर काम का प्रकार, पीस की संख्या, दर और तारीख भरें। तैयार होने पर मसौदा जाँचें दबाएं।",
+        ),
+        "batch": guide(
+            "Review the batch terms on screen. For a private batch, you can choose to share it for review.",
+            "स्क्रीन पर बैच की शर्तें जाँचें। निजी बैच को चाहें तो समीक्षा के लिए साझा करें।",
+        ),
+    },
+    "contractor": {
+        "work": guide(
+            "Issued Work shows shared batches. Select one to review its terms.",
+            "दिया हुआ काम में साझा बैच हैं। शर्तें देखने के लिए बैच चुनें।",
+        ),
+        "pending": guide(
+            "Acknowledgements shows batches waiting for review. Open a batch to acknowledge or decline its terms.",
+            "पुष्टि बाकी में समीक्षा के लिए बैच हैं। पुष्टि या असहमति दर्ज करने के लिए बैच खोलें।",
+        ),
+        "workers": guide(
+            "Workers lists the workers with records shared with you.",
+            "कामगार सूची में वे लोग हैं जिन्होंने आपके साथ रिकॉर्ड साझा किए हैं।",
+        ),
+        "money": guide(
+            "Payments shows confirmed amounts and receipts. Scroll down for pending and disputed amounts.",
+            "हिसाब में पुष्टि हुई रकम और प्राप्त भुगतान हैं। बाकी और विवादित रकम के लिए नीचे जाएं।",
+        ),
+        "batch": guide(
+            "Review the terms on screen. If your review is pending, select acknowledge or decline after checking the details.",
+            "स्क्रीन पर शर्तें देखें। अगर समीक्षा बाकी है, तो विवरण जाँचकर पुष्टि या असहमति चुनें।",
+        ),
+    },
+}
+HELP = guide(
+    "Focus the command field and dictate with Wispr Flow, or type. Review the text and press Send.",
+    "कमांड बॉक्स चुनें और Wispr Flow से बोलें या टाइप करें। लिखा हुआ जाँचें और भेजें दबाएं।",
+)
+
+
+def navigation_guidance(role, section):
+    if section == "help":
+        return HELP
+    if section not in NAVIGATION[role]:
+        raise GuidanceError(
+            404,
+            "That screen is unavailable. Choose a section in your menu.",
+            "यह स्क्रीन उपलब्ध नहीं है। अपने मेन्यू से कोई हिस्सा चुनें।",
+        )
+    return NAVIGATION[role][section]

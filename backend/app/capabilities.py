@@ -10,6 +10,7 @@ def capabilities():
     features = [
         ("dashboards", "Dashboards and batch details", 1),
         ("issue", "Batch creation and voice commands", 2),
+        ("spoken_guidance", "Hindi and English spoken guidance", 2),
         ("acknowledgement", "Contractor acknowledgement", 2),
         ("returns", "Returns and wage acceptance", 3),
         ("payments", "Payment receipt and why-timeline", 3),
@@ -20,7 +21,7 @@ def capabilities():
         ("allocation", "Multi-batch payments", 7),
         ("exports", "Advanced voice and export", 8),
         ("offline", "Sync and offline recovery", 9),
-        ("languages", "Languages and reminders", 10),
+        ("languages", "More languages and reminders", 10),
         ("vision", "Assistive vision and mediation", 11),
     ]
     entries = [

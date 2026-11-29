@@ -12,6 +12,7 @@ The idea is to connect each batch's terms to its later returns, acceptance and p
 - Batch details and a consistent breakdown of potential value, confirmed wages, received payments and outstanding balance.
 - Private or shared batch creation with quantity, integer-paise rate, deadline, material notes and versioned terms.
 - A standard command field for Wispr Flow dictation or typing. Review the completed text and press Send.
+- Hindi and English spoken guidance for navigation, missing details, draft confirmation, corrections and completed actions. Hinglish commands work with either output language.
 - A bounded English/Hinglish parser, clarification, corrections and a separate yes/no confirmation turn.
 - Exact-version contractor acknowledgement or decline, retaining the worker's record.
 - LangGraph orchestration, server-side authorization, append-only business events and idempotent writes.
@@ -37,7 +38,9 @@ Use separate browser profiles for simultaneous roles. All names, records and cre
 
 ## Voice and optional AI
 
-Wispr Flow runs externally: focus the command field, dictate, wait for insertion, review, then Send. Typing follows the identical backend workflow. There is no invented Flow SDK, raw audio integration or Whisper API dependency. Browser speech playback is optional and starts only when requested.
+Wispr Flow runs externally: focus the command field, dictate, wait for insertion, review, then Send. Typing follows the identical backend workflow.
+
+Choose **English** or **हिन्दी** and select **Turn voice on** in the composer. **Replay** repeats the general prompt. **Stop** interrupts it and **Mute** turns off playback. For quantities, rates, dates and other private details, review the text and press **Read details aloud** when you are ready to hear it. This action needs a local voice in the selected language. The full text stays visible if the browser has no matching voice. Browser speech requires no additional API key.
 
 No-key commands are documented in [docs/COMMANDS.md](docs/COMMANDS.md). An optional OpenAI-compatible provider may improve field extraction. Set secrets only in your local ignored `.env` after choosing a provider; never put real keys in Git or chat. The supported parser remains available without a key.
 
@@ -97,9 +100,10 @@ cd frontend
 npm ci
 npm run typecheck
 npm run build
+node --experimental-strip-types --test tests/speech-engine.test.mjs
 ```
 
-The no-key parser, actor scoping, missing-field questions, yes/no, corrections, stale approvals, duplicate requests, separate contractor decisions and mocked optional-provider failures are covered. Real Wispr Flow dictation and device TTS need a configured device and remain a manual demo check. See [PROGRESS.md](PROGRESS.md) for recorded results.
+The tests cover the no-key parser, Hindi and English guidance, private speech, actor scoping, missing fields, confirmations, corrections, stale approvals, duplicate requests, separate contractor decisions and optional-provider failure. Real Wispr Flow dictation and audible playback in both languages need a device with those voices. See [PROGRESS.md](PROGRESS.md) for recorded results.
 
 ## Optional provider configuration
 

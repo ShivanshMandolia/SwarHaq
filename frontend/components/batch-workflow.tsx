@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AudioLines,
   Check,
@@ -8,22 +8,49 @@ import {
   X,
   LockKeyhole,
   Share2,
-  RefreshCw,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { api, money, type Batch, type User } from "@/lib/api";
 import type { Draft, Fields, Workflow } from "@/lib/workflow";
+import type { LocalizedText } from "@/lib/guidance";
+import { SpeechControls } from "./speech-output";
+
+const fieldCorrections: Record<string, LocalizedText> = {
+  batch_id: {
+    en: "Enter a valid batch number or leave it blank.",
+    hi: "सही बैच नंबर दें या इसे खाली छोड़ दें।",
+  },
+  contractor_id: {
+    en: "Choose a contractor from the list.",
+    hi: "सूची से ठेकेदार चुनें।",
+  },
+  item: { en: "Enter the type of work.", hi: "काम का प्रकार दर्ज करें।" },
+  quantity: {
+    en: "Enter a whole number of pieces above zero.",
+    hi: "पीस की संख्या शून्य से बड़ी पूर्ण संख्या में दें।",
+  },
+  rate: {
+    en: "Enter a rupee rate with at most two decimal places.",
+    hi: "दर रुपये में दें। दशमलव के बाद अधिक से अधिक दो अंक दें।",
+  },
+  due_date: {
+    en: "Pick a valid due date.",
+    hi: "काम देने की सही तारीख चुनें।",
+  },
+};
 
 function FieldsForm({
   initial = {},
   onSubmit,
   busy,
   label,
+  workflow,
 }: {
   initial?: Fields;
   onSubmit: (fields: Fields) => void;
   busy: boolean;
   label: string;
+  workflow: Workflow;
 }) {
   const [parties, setParties] = useState<{ id: string; name: string }[]>([]),
     [error, setError] = useState("");
@@ -37,7 +64,8 @@ function FieldsForm({
     const f = new FormData(e.currentTarget),
       rate = String(f.get("rate"));
     if (!/^\d+(\.\d{1,2})?$/.test(rate)) {
-      setError("Enter a rupee rate with at most two decimal places.");
+      workflow.speech.allowNext();
+      workflow.speech.announce({ text: fieldCorrections.rate }, true);
       return;
     }
     const [whole, fraction = ""] = rate.split(".");
@@ -57,7 +85,17 @@ function FieldsForm({
     onSubmit(fields);
   }
   return (
-    <form onSubmit={submit}>
+    <form
+      onSubmit={submit}
+      onInvalid={(event) => {
+        const field = event.target as HTMLInputElement | HTMLSelectElement;
+        const text = fieldCorrections[field.name];
+        if (text && event.currentTarget.querySelector(":invalid") === field) {
+          workflow.speech.allowNext();
+          workflow.speech.announce({ text }, true);
+        }
+      }}
+    >
       <div className="form-grid">
         <label>
           Batch ID <span className="optional">optional</span>
@@ -193,6 +231,7 @@ export function NewBatch({
         at this step.
       </p>
       <FieldsForm
+        workflow={workflow}
         busy={workflow.busy || !workflow.thread}
         label="Review draft"
         onSubmit={async (fields) => {
@@ -214,40 +253,33 @@ export function DraftReview({
   draft: Draft;
   workflow: Workflow;
 }) {
-  const [editing, setEditing] = useState(false),
-    [speechError, setSpeechError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const { speech } = workflow;
+  const hi = speech.language === "hi";
   useEffect(() => {
     setEditing(false);
-  }, [draft.version]);
+  }, [draft.id, draft.version]);
   if (["committed", "cancelled"].includes(draft.status)) return null;
-  function speak() {
-    if (!("speechSynthesis" in window)) {
-      setSpeechError(
-        "Spoken playback is unavailable on this browser. The full readback is visible below.",
-      );
-      return;
-    }
-    speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(draft.readback);
-    utterance.lang = "en-IN";
-    utterance.onerror = () =>
-      setSpeechError(
-        "Playback unavailable. Please review the visible readback.",
-      );
-    speechSynthesis.speak(utterance);
-  }
   return (
-    <section className="panel draft-panel" aria-labelledby="draft-heading">
+    <section
+      className="panel draft-panel"
+      aria-labelledby="draft-heading"
+      lang={speech.language}
+    >
       <div className="section-heading">
         <div>
           <span className="eyebrow">
-            BATCH {draft.fields.batch_id} · CHECK BEFORE YOU SAVE · VERSION{" "}
-            {draft.version}
+            {hi ? "बैच" : "Batch"} {draft.fields.batch_id} ·{" "}
+            {hi ? "संस्करण" : "Version"} {draft.version}
           </span>
           <h2 id="draft-heading">
             {draft.missing.length
-              ? "A few details to finish"
-              : "Does this look right?"}
+              ? hi
+                ? "कुछ और जानकारी चाहिए"
+                : "A few details to finish"
+              : hi
+                ? "क्या यह सही है?"
+                : "Does this look right?"}
           </h2>
         </div>
         <span className="badge private">
@@ -256,36 +288,37 @@ export function DraftReview({
           ) : (
             <LockKeyhole size={13} />
           )}{" "}
-          {draft.fields.visibility === "shared" ? "Will be shared" : "Only you"}
+          {draft.fields.visibility === "shared"
+            ? hi
+              ? "साझा होगा"
+              : "Will be shared"
+            : hi
+              ? "सिर्फ़ आप"
+              : "Only you"}
         </span>
       </div>
       <div className="draft-summary">
-        <strong>{draft.fields.quantity ?? "—"} pieces</strong>
+        <strong>
+          {draft.fields.quantity ?? "—"} {hi ? "पीस" : "pieces"}
+        </strong>
         <span>
           ×{" "}
           {draft.fields.rate_paise
             ? money(draft.fields.rate_paise)
-            : "rate needed"}
+            : hi
+              ? "दर चाहिए"
+              : "rate needed"}
         </span>
-        <strong>{money(draft.potential_paise)}</strong>
-        <small>potential value</small>
+        {draft.fields.quantity && draft.fields.rate_paise ? (
+          <>
+            <strong>{money(draft.potential_paise)}</strong>
+            <small>{hi ? "संभावित कमाई" : "potential value"}</small>
+          </>
+        ) : null}
       </div>
-      <p className="readback">{draft.readback}</p>
-      {draft.missing.length > 0 && (
-        <p className="info-note">
-          Still needed:{" "}
-          {draft.missing
-            .map((m) => m.replace("_paise", "").replaceAll("_", " "))
-            .join(", ")}
-          . Answer in the command field or complete the form.
-        </p>
-      )}
-      {draft.status === "paused" && (
-        <p className="info-note">
-          Nothing has been saved. Make a correction and review the updated
-          draft.
-        </p>
-      )}
+      <p className="readback" lang={speech.language}>
+        {(draft.guidance.details ?? draft.guidance.text)[speech.language]}
+      </p>
       <div className="action-row">
         <Button
           disabled={
@@ -295,8 +328,12 @@ export function DraftReview({
         >
           <Check size={18} />
           {draft.fields.visibility === "shared"
-            ? "Yes, save & share"
-            : "Yes, save privately"}
+            ? hi
+              ? "हाँ, सहेजें और साझा करें"
+              : "Yes, save & share"
+            : hi
+              ? "हाँ, निजी तौर पर सहेजें"
+              : "Yes, save privately"}
         </Button>
         <Button
           variant="outline"
@@ -306,29 +343,31 @@ export function DraftReview({
             if (draft.status === "ready") workflow.send("nahi");
           }}
         >
-          No, make a correction
+          {hi ? "नहीं, सुधार करें" : "No, make a correction"}
         </Button>
-        <Button variant="ghost" onClick={speak}>
-          <Volume2 size={17} />
-          Read aloud
-        </Button>
+        {draft.guidance.details && (
+          <Button
+            variant="outline"
+            disabled={speech.muted || workflow.busy}
+            onClick={() => speech.readDetails(draft.guidance)}
+          >
+            <Volume2 size={17} />
+            {hi ? "विवरण सुनें" : "Read details aloud"}
+          </Button>
+        )}
         <Button
           variant="ghost"
           disabled={workflow.busy}
           onClick={() => workflow.send("cancel")}
         >
-          Cancel draft
+          {hi ? "मसौदा रद्द करें" : "Cancel draft"}
         </Button>
       </div>
-      {speechError && (
-        <p className="muted" role="status">
-          {speechError}
-        </p>
-      )}
       {(editing || draft.status === "paused" || !!draft.missing.length) && (
         <div className="draft-editor">
           <h3>Correct the draft</h3>
           <FieldsForm
+            workflow={workflow}
             key={`${draft.id}-${draft.version}`}
             initial={draft.fields}
             busy={workflow.busy}
@@ -438,11 +477,36 @@ export function Composer({
   aiStatus: string;
   role: User["role"];
 }) {
+  const container = useRef<HTMLElement>(null);
+  const { speech } = workflow;
+  const hi = speech.language === "hi";
+  useEffect(() => {
+    const composer = container.current;
+    const workspace = composer?.parentElement;
+    if (!composer || !workspace) return;
+    const observer = new ResizeObserver(() =>
+      workspace.style.setProperty(
+        "--composer-height",
+        `${composer.offsetHeight}px`,
+      ),
+    );
+    observer.observe(composer);
+    return () => {
+      observer.disconnect();
+      workspace.style.removeProperty("--composer-height");
+    };
+  }, []);
   return (
-    <section className="composer" aria-label="Voice and text commands">
+    <section
+      ref={container}
+      className="composer"
+      aria-label={hi ? "बोलकर या लिखकर कमांड दें" : "Voice and text commands"}
+    >
       <div className="composer-heading">
         <AudioLines size={20} />
-        <strong>Your voice, a clear record</strong>
+        <strong lang={speech.language}>
+          {hi ? "आवाज़ और लिखित कमांड" : "Voice and text commands"}
+        </strong>
         <span>{aiStatus}</span>
       </div>
       <form
@@ -451,8 +515,10 @@ export function Composer({
           workflow.send();
         }}
       >
-        <label className="sr-only" htmlFor="command">
-          Command · dictate with Wispr Flow or type
+        <label className="sr-only" htmlFor="command" lang={speech.language}>
+          {hi
+            ? "कमांड। Wispr Flow से बोलें या टाइप करें।"
+            : "Command · dictate with Wispr Flow or type"}
         </label>
         <div className="composer-input">
           <textarea
@@ -460,16 +526,20 @@ export function Composer({
             rows={2}
             maxLength={2000}
             placeholder={
-              role === "worker"
-                ? "Try: Aslam gave 25 blouse, rate 80 rupees, Friday…"
-                : "Try: show A104, or mera hisaab dikhao…"
+              hi
+                ? role === "worker"
+                  ? "जैसे: असलम ने 25 ब्लाउज़ दिए, दर 80 रुपये, शुक्रवार तक…"
+                  : "जैसे: मेरा हिसाब खोलो…"
+                : role === "worker"
+                  ? "Try: Aslam gave 25 blouse, rate 80 rupees, Friday…"
+                  : "Try: show A104, or mera hisaab dikhao…"
             }
             value={workflow.command}
-            onFocus={() => {
-              if (typeof speechSynthesis !== "undefined")
-                speechSynthesis.cancel();
+            onFocus={speech.interrupt}
+            onChange={(e) => {
+              speech.interrupt();
+              workflow.setCommand(e.target.value);
             }}
-            onChange={(e) => workflow.setCommand(e.target.value)}
           />
           <Button
             type="submit"
@@ -478,14 +548,22 @@ export function Composer({
             }
           >
             <Send size={18} />
-            {workflow.busy ? "Sending…" : "Send"}
+            {workflow.busy
+              ? hi
+                ? "भेज रहे हैं…"
+                : "Sending…"
+              : hi
+                ? "भेजें"
+                : "Send"}
           </Button>
         </div>
       </form>
-      <p>
-        Focus → dictate with Wispr Flow → wait for text → review → Send. Then
-        send “haan” or “nahi” separately. Typing works too.
+      <p lang={speech.language}>
+        {hi
+          ? "Wispr Flow से बोलें या टाइप करें। पूरा लिखा हुआ जाँचें, फिर भेजें दबाएं।"
+          : "Dictate with Wispr Flow or type. Review the complete text, then press Send."}
       </p>
+      <SpeechControls speech={speech} />
     </section>
   );
 }

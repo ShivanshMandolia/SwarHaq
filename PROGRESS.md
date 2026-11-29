@@ -30,7 +30,14 @@ Verified on 30 November 2026:
 - PostgreSQL trigger rejected `UPDATE events SET type=type`, confirming append-only enforcement. No event changed.
 - GitHub push access verified with a dry run before publication. Phase 1 and Phase 2 have separate implementation commits; final verification notes are a separate documentation commit. Stable phase tags mark each milestone.
 
-Known limits: user has not named the optional provider/model; real Wispr Flow insertion and device audio are manual checks. Parser is intentionally bounded. No contractor-originated issue proposal, committed-term edit, sharing revocation, real account provisioning or offline draft recovery is claimed. Phases 3–11 stay Pending.
+Known limits: live Gemini generation, real Wispr Flow insertion and audible output on a device with both languages remain manual checks. Parser is intentionally bounded. No contractor-originated issue proposal, committed-term edit, sharing revocation, real account provisioning or offline draft recovery is claimed. Phases 3–11 stay Pending.
+
+### Phase 2 accessibility update
+
+- Hindi and English guidance uses bilingual backend templates for clarification, review and confirmation, navigation, corrections and the outcome of committed actions. Hinglish input works with either output language.
+- The browser provides language selection, replay, mute and stop. Private details require an explicit playback action and a matching local voice. General guidance can play after the user enables voice. On-screen text stays available and the app starts muted.
+- Verified with an isolated no-key Docker stack. The production build and TypeScript passed. All 25 PostgreSQL tests, all 3 speech-engine tests, the HTTP smoke test and the A104/B205 rehearsal passed.
+- Browser verification covered a Hinglish command, a Hindi clarification and consent-gated readback, mute/stop/replay, a Hindi save message, and switching guidance to English. Hindi text fallback was verified because the test browser had no Hindi voice. Speech playback logic was tested with simulated browser voices.
 
 ## Phases 3–11 — Pending
 No future write workflows implemented.

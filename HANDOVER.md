@@ -9,6 +9,8 @@ Next.js 16 / React 19 / TypeScript / Tailwind / local shadcn-style Button and Ra
 - `frontend/app/page.tsx`: account sign-in, role navigation, dashboard and batch details.
 - `frontend/components/batch-workflow.tsx`: manual fields, exact draft readback, correction, sharing, contractor review and composer.
 - `frontend/lib/workflow.ts`: actor-thread pointer, persisted draft recovery, stable request IDs across uncertain retries and explicit submissions.
+- `frontend/components/speech-output.tsx` and `frontend/lib/speech.ts` provide bilingual guidance, replay, mute, stop and fallback. `frontend/lib/speech-engine.ts` manages the active browser utterance.
+- `backend/app/guidance.py` provides bilingual templates with a general `text` prompt and optional consent-gated `details`.
 - `backend/app/main.py`: authenticated API boundary and idempotency wrappers.
 - `backend/app/batches.py`: sole write service for draft/issue/share/acknowledge operations.
 - `backend/app/domain.py`: authorized batch reads and central integer-paise projection.
@@ -46,6 +48,7 @@ All paths below have `/api` in the browser. API container itself serves unprefix
 | POST | `/batches/{id}/acknowledge` | Assigned contractor acknowledges/declines exact version/hash |
 | POST | `/voice/turn` | Completed text + thread/request + draft/version tokens |
 | GET | `/voice/threads/{id}` | Actor-scoped pending draft recovery |
+| GET | `/guidance/navigation/{section}` | Bilingual navigation guidance scoped to the signed-in role |
 
 Writes require a request ID; confirmations/corrections require expected version; contractor decisions also require snapshot hash. UI uses one shared domain path for manual and text actions. Private data is filtered before aggregate totals are computed; unauthorized objects return a uniform 404.
 
@@ -55,7 +58,9 @@ Writes require a request ID; confirmations/corrections require expected version;
 
 Read docs/COMMANDS.md. Supported bounded English/Hinglish/Hindi inputs create worker-owned batches, ask missing fields, correct quantity/rate/date/visibility, separately confirm haan/nahi, cancel and query. Named aliases A104/B205 are live scenarios, not seeds. “Contractor approved” in a worker transcript never acknowledges a batch. After a commit, term editing/superseding corrections are not yet implemented; do not silently mutate the record to add them.
 
-LLM extraction is optional and Pydantic-validated, cannot approve or change balances, and never receives the ledger. No real provider/key has been configured or exercised during this implementation. User still needs to name the desired free provider/model. No Flow SDK or Whisper key is used. Real Flow insertion and device TTS are manual checks.
+LLM extraction is optional and Pydantic-validated. Agent reply templates are generated from validated backend state and require no LLM provider. The live Google Gemini account is a separate optional integration. Wispr Flow supplies external dictation and real device audio remains a manual check.
+
+Future payment, evidence, rework and dispute endpoints can return `guidance` alongside their existing data. Set `text.en` and `text.hi` to prompts safe to speak in public. Put amounts, dates, notes and other sensitive values in `details.en` and `details.hi`. Send completion guidance after the mutation has committed. The shared UI announces general prompts after the user turns voice on. It speaks details only on an explicit click with a matching local voice. All guidance can also be read on screen.
 
 ## Environment and accounts
 

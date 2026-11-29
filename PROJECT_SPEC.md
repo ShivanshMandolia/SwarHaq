@@ -10,6 +10,8 @@ Runnable Docker foundation; fictional S001/S002 records; authenticated worker an
 ## Phase 2
 Real batch creation, form and bounded English/Hinglish commands through shared services; LangGraph context/interpret/resolve/extract/validate/clarify/readback/approval/execute/respond nodes. Quantity, rate, deadline, materials, worker, contractor, visibility and terms version persist. Missing fields require clarification. Separate explicit yes/no; corrections invalidate old approval versions. Shared snapshots require separate authenticated contractor acknowledgement or decline. Request IDs prevent duplicates. A104 = 25 blouse × ₹80, Friday; B205 = 10 pieces × ₹100, independent record.
 
+Hindi and English spoken guidance is part of Phase 2. Backend-validated messages guide navigation, ask for missing information, read validated draft terms, request confirmation, and explain completion or corrections. Browser SpeechSynthesis provides replay, mute and stop with a visible text fallback. Sensitive details require explicit consent for each playback.
+
 ## Invariants
 - Default visibility is private; a worker's claim cannot approve as a contractor.
 - Confirmation binds actor, draft ID and exact version; acknowledgement binds actor, batch version and snapshot.

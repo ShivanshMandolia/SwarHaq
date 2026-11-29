@@ -1,5 +1,4 @@
 from datetime import date
-from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select
 from .domain import batch_view, get_batch
@@ -7,21 +6,17 @@ from .models import Batch, Draft, Event, User, uid
 from .schemas import DraftFields
 from .transactions import digest
 from .snapshots import snapshot_for
+from .guidance import GuidanceError, draft_guidance, saved_batch
 
 REQUIRED = ["contractor_id", "item", "quantity", "rate_paise", "due_date"]
-QUESTIONS = {
-    "contractor_id": "Which contractor? Choose one in the form or say Aslam.",
-    "item": "What work is this? For example: blouse.",
-    "quantity": "How many pieces? For example: quantity 25.",
-    "rate_paise": "What is the rate per piece? For example: rate 80 rupees.",
-    "due_date": "When is it due? Say Friday, tomorrow, or an ISO date such as 2026-12-04.",
-}
 
 
 def worker_only(actor):
     if actor.role != "worker":
-        raise HTTPException(
-            403, "Workers record batches. Contractors review explicitly shared terms."
+        raise GuidanceError(
+            403,
+            "Workers record batches. Contractors review explicitly shared terms.",
+            "कामगार बैच दर्ज करते हैं। ठेकेदार साझा की गई शर्तों की समीक्षा करते हैं।",
         )
 
 
@@ -32,28 +27,35 @@ def validated_fields(db, actor, raw):
             mode="json", exclude_none=True
         )
     except ValidationError as exc:
-        raise HTTPException(
+        raise GuidanceError(
             422,
-            "Use a positive whole quantity, positive integer-paise rate, and valid date.",
+            "Enter a whole number of pieces above zero, a valid rate and a valid date.",
+            "पीस की संख्या शून्य से बड़ी पूर्ण संख्या होनी चाहिए। सही दर और तारीख दर्ज करें।",
         ) from exc
     if values.get("contractor_id"):
         contractor = db.get(User, values["contractor_id"])
         if not contractor or contractor.role != "contractor":
-            raise HTTPException(422, "Choose a valid contractor.")
+            raise GuidanceError(
+                422, "Choose a contractor from the list.", "सूची से ठेकेदार चुनें।"
+            )
     if values.get("item"):
         values["item"] = values["item"].strip()
         if not values["item"]:
-            raise HTTPException(422, "Enter the work type.")
+            raise GuidanceError(422, "Enter the work type.", "काम का प्रकार दर्ज करें।")
     return values
 
 
 def get_draft(db, actor, draft_id, version=None):
     draft = db.scalar(select(Draft).where(Draft.id == draft_id).with_for_update())
     if not draft or draft.actor_id != actor.id:
-        raise HTTPException(404, "Draft not found.")
+        raise GuidanceError(
+            404, "Draft not found. Start a new batch.", "मसौदा नहीं मिला। नया बैच शुरू करें।"
+        )
     if version is not None and draft.version != version:
-        raise HTTPException(
-            409, "Draft changed. Review the latest version before confirming."
+        raise GuidanceError(
+            409,
+            "Draft changed. Reload the current draft and review it before confirming.",
+            "मसौदा बदल गया है। पुष्टि से पहले नया मसौदा खोलकर जाँचें।",
         )
     return draft
 
@@ -68,10 +70,7 @@ def draft_view(db, draft):
     )
     potential = fields.get("quantity", 0) * fields.get("rate_paise", 0)
 
-    def rupees(paise):
-        return f"{paise // 100:,}" + (f".{paise % 100:02}" if paise % 100 else "")
-
-    readback = f"{fields.get('quantity', '?')} {fields.get('item', 'pieces')}, {rupees(fields.get('rate_paise', 0))} rupees per piece. Total potential {rupees(potential)} rupees. Contractor {contractor}. Due {fields.get('due_date', 'not set')}. Material notes: {fields.get('material_notes') or 'none'}. Terms version 1. {'Share with contractor for review' if fields.get('visibility') == 'shared' else 'Save privately; only you can see it'}. Kya yeh sahi hai? Send haan or nahi separately."
+    guidance = draft_guidance(fields, missing, draft.status, contractor, potential)
     return {
         "id": draft.id,
         "version": draft.version,
@@ -79,8 +78,17 @@ def draft_view(db, draft):
         "fields": fields,
         "missing": missing,
         "potential_paise": potential,
-        "readback": readback,
+        "readback": (guidance["details"] or guidance["text"])["en"],
+        "guidance": guidance,
         "batch_id": draft.batch_id,
+    }
+
+
+def draft_response(view):
+    return {
+        "draft": view,
+        "response_text": view["readback"],
+        "guidance": view["guidance"],
     }
 
 
@@ -107,7 +115,11 @@ def create_draft(db, actor, raw):
 def update_draft(db, actor, draft_id, version, patch):
     draft = get_draft(db, actor, draft_id, version)
     if draft.status in ["committed", "cancelled"]:
-        raise HTTPException(409, "This draft is closed. Start a new batch.")
+        raise GuidanceError(
+            409,
+            "This draft is closed. Start a new batch.",
+            "यह मसौदा बंद है। नया बैच शुरू करें।",
+        )
     draft.fields = validated_fields(db, actor, {**draft.fields, **patch})
     draft.version += 1
     draft.status = "ready" if all(draft.fields.get(k) for k in REQUIRED) else "editing"
@@ -119,26 +131,29 @@ def decide_draft(db, actor, draft_id, version, decision, request_id):
     worker_only(actor)
     draft = get_draft(db, actor, draft_id, version)
     if draft.status in ["committed", "cancelled"]:
-        raise HTTPException(409, "This draft is already closed.")
+        raise GuidanceError(
+            409, "This draft is already closed.", "यह मसौदा पहले ही बंद हो चुका है।"
+        )
     if decision != "yes":
         draft.status = "cancelled" if decision == "cancel" else "paused"
         draft.version += 1
-        return {
-            "draft": draft_view(db, draft),
-            "response_text": (
-                "Cancelled. Nothing saved."
-                if decision == "cancel"
-                else "Nothing saved. Correct the quantity, rate, date or visibility, then review again."
-            ),
-        }
+        return draft_response(draft_view(db, draft))
     if draft.status != "ready":
-        raise HTTPException(409, "Review a complete draft again before confirming.")
+        raise GuidanceError(
+            409,
+            "Complete the draft and review it again before confirming.",
+            "पुष्टि से पहले मसौदा पूरा करें और दोबारा जाँचें।",
+        )
     fields = validated_fields(db, actor, draft.fields)
     if any(not fields.get(k) for k in REQUIRED):
-        raise HTTPException(422, "Complete all required fields first.")
+        raise GuidanceError(
+            422, "Complete all required fields first.", "पहले सभी ज़रूरी जानकारी भरें।"
+        )
     if db.get(Batch, fields["batch_id"]):
-        raise HTTPException(
-            409, "Batch ID already exists. Change the batch ID and review again."
+        raise GuidanceError(
+            409,
+            "Batch ID already exists. Change the batch ID and review again.",
+            "यह बैच नंबर पहले से है। बैच नंबर बदलें और मसौदा दोबारा जाँचें।",
         )
     batch = Batch(
         id=fields["batch_id"],
@@ -175,6 +190,7 @@ def decide_draft(db, actor, draft_id, version, decision, request_id):
         "draft": draft_view(db, draft),
         "batch": batch_view(db, batch),
         "response_text": f"Batch {batch.id} saved {'privately' if batch.visibility == 'private' else 'and shared for contractor review'}. Potential value is not earned wages.",
+        "guidance": saved_batch(batch.visibility == "shared"),
     }
 
 
@@ -182,9 +198,17 @@ def share_batch(db, actor, batch_id, version, request_id):
     worker_only(actor)
     batch = get_batch(db, actor, batch_id, lock=True)
     if batch.version != version:
-        raise HTTPException(409, "Batch changed. Refresh and review the latest record.")
+        raise GuidanceError(
+            409,
+            "Batch changed. Refresh and review the latest record.",
+            "बैच बदल गया है। ताज़ा रिकॉर्ड खोलकर जाँचें।",
+        )
     if batch.visibility != "private":
-        raise HTTPException(409, "This version has already been shared.")
+        raise GuidanceError(
+            409,
+            "This version has already been shared.",
+            "यह रिकॉर्ड पहले ही साझा किया जा चुका है।",
+        )
     batch.visibility, batch.acknowledgement = "shared", "pending"
     batch.version += 1
     snapshot = snapshot_for(batch)
@@ -202,8 +226,10 @@ def share_batch(db, actor, batch_id, version, request_id):
 
 def acknowledge(db, actor, batch_id, version, snapshot_hash, decision, request_id):
     if actor.role != "contractor":
-        raise HTTPException(
-            403, "Only the assigned contractor can acknowledge these terms."
+        raise GuidanceError(
+            403,
+            "Only the assigned contractor can acknowledge these terms.",
+            "सिर्फ़ तय किया गया ठेकेदार इन शर्तों की पुष्टि कर सकता है।",
         )
     batch = get_batch(db, actor, batch_id, lock=True)
     if (
@@ -211,8 +237,10 @@ def acknowledge(db, actor, batch_id, version, snapshot_hash, decision, request_i
         or digest(snapshot_for(batch)) != snapshot_hash
         or batch.acknowledgement != "pending"
     ):
-        raise HTTPException(
-            409, "This shared snapshot is no longer pending. Refresh and review again."
+        raise GuidanceError(
+            409,
+            "This shared snapshot is no longer pending. Refresh and review again.",
+            "यह साझा रिकॉर्ड अब समीक्षा के लिए बाकी नहीं है। ताज़ा रिकॉर्ड खोलकर जाँचें।",
         )
     db.add(
         Event(

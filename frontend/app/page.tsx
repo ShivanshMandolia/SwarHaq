@@ -16,10 +16,7 @@ import {
   Users,
   PackageCheck,
   RefreshCw,
-  Send,
-  Sparkles,
   Scissors,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +26,7 @@ import {
   Composer,
 } from "@/components/batch-workflow";
 import { useWorkflow } from "@/lib/workflow";
+import { SpeechMessage } from "@/components/speech-output";
 import {
   api,
   money,
@@ -50,11 +48,23 @@ export default function Home() {
     [email, setEmail] = useState("worker@swarhaq.demo"),
     [password, setPassword] = useState("WorkerDemo123!");
   const [showNew, setShowNew] = useState(false);
-  const workflow = useWorkflow(user, refresh, (batch) => {
-    setSelected(batch);
-    setTab("work");
+  const workflow = useWorkflow(
+    user,
+    refresh,
+    (batch) => {
+      setSelected(batch);
+      setTab("work");
+      setShowNew(false);
+    },
+    showSection,
+  );
+
+  function showSection(section: string) {
+    setTab(section);
+    setSelected(null);
     setShowNew(false);
-  });
+    requestAnimationFrame(() => document.getElementById("main")?.focus());
+  }
   async function refresh() {
     const current = await api<Dashboard>("/dashboard");
     setData(current);
@@ -94,7 +104,13 @@ export default function Home() {
     }
   }
   async function logout() {
-    await api("/auth/logout", { method: "POST" });
+    workflow.reset();
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } catch (error) {
+      workflow.reportError(error);
+      return;
+    }
     if (user) sessionStorage.removeItem(`swarhaq-thread-${user.id}`);
     setUser(null);
     setData(null);
@@ -265,8 +281,8 @@ export default function Home() {
               aria-current={tab === n.id ? "page" : undefined}
               className={`nav-item ${tab === n.id ? "active" : ""}`}
               onClick={() => {
-                setTab(n.id);
-                setSelected(null);
+                showSection(n.id);
+                void workflow.guideScreen(n.id);
               }}
             >
               <n.icon size={21} />
@@ -321,7 +337,7 @@ export default function Home() {
             <LogOut size={19} />
           </button>
         </header>
-        <main id="main" className="main-content">
+        <main id="main" className="main-content" tabIndex={-1}>
           <div className="page-heading">
             <div>
               <span className="eyebrow">
@@ -344,7 +360,10 @@ export default function Home() {
             </div>
             <Button
               variant="outline"
-              onClick={() => refresh().catch((e) => setError(e.message))}
+              onClick={() => {
+                workflow.speech.allowNext();
+                void refresh().catch(workflow.reportError);
+              }}
             >
               <RefreshCw size={16} />
               Refresh
@@ -355,23 +374,37 @@ export default function Home() {
               {error}
             </p>
           )}
-          {workflow.error && (
-            <div role="alert" className="error">
-              {workflow.error}{" "}
-              {workflow.draft && (
-                <Button
-                  variant="ghost"
-                  disabled={workflow.busy}
-                  onClick={workflow.reloadDraft}
-                >
-                  Reload current draft
-                </Button>
-              )}
-            </div>
+          <SpeechMessage
+            speech={workflow.speech}
+            detailsInDraft={
+              !showNew &&
+              worker &&
+              workflow.draft?.status === "ready" &&
+              workflow.draft.guidance.details?.en ===
+                workflow.speech.message?.guidance.details?.en
+            }
+          />
+          {workflow.speech.message?.error && workflow.draft && (
+            <Button
+              variant="outline"
+              disabled={workflow.busy}
+              onClick={workflow.reloadDraft}
+            >
+              {workflow.speech.language === "hi"
+                ? "मौजूदा मसौदा खोलें"
+                : "Reload current draft"}
+            </Button>
           )}
-          {workflow.message && (
-            <p className="workflow-message" role="status">
-              {workflow.message}
+          {workflow.refreshNotice && (
+            <p role="status" lang={workflow.speech.language}>
+              {workflow.refreshNotice}
+            </p>
+          )}
+          {workflow.parserFallback && (
+            <p className="muted" lang={workflow.speech.language}>
+              {workflow.speech.language === "hi"
+                ? "एआई उपलब्ध नहीं है। सामान्य कमांड इस्तेमाल हुई।"
+                : "AI unavailable. The built-in command parser was used."}
             </p>
           )}
           {showNew && worker && (
@@ -382,7 +415,13 @@ export default function Home() {
           )}
           {selected ? (
             <section className="panel detail">
-              <button className="text-button" onClick={() => setSelected(null)}>
+              <button
+                className="text-button"
+                onClick={() => {
+                  setSelected(null);
+                  void workflow.guideScreen(tab);
+                }}
+              >
                 Back to work
               </button>
               <div className="section-heading">
@@ -508,6 +547,7 @@ export default function Home() {
                         onClick={() => {
                           setShowNew(true);
                           setSelected(null);
+                          void workflow.guideScreen("new");
                           window.scrollTo({ top: 0, behavior: "smooth" });
                         }}
                       >
@@ -526,7 +566,10 @@ export default function Home() {
                         <button
                           className="batch-row"
                           key={b.id}
-                          onClick={() => setSelected(b)}
+                          onClick={() => {
+                            setSelected(b);
+                            void workflow.guideScreen("batch");
+                          }}
                         >
                           <span className="batch-icon">
                             <Scissors size={24} />
@@ -620,8 +663,10 @@ export default function Home() {
                     You can always type instead.
                   </p>
                   <p>
-                    Spoken playback is optional. A private record stays private
-                    until you explicitly share it. Sharing is a request for
+                    Choose English or Hindi in the voice controls. Turn voice on
+                    for guidance and use Read details aloud when you are in a
+                    private place. A private record stays private until you
+                    explicitly share it. Sharing is a request for
                     acknowledgement, not proof of agreement.
                   </p>
                   <h3>Feature availability</h3>

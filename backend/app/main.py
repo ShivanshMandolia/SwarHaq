@@ -1,4 +1,7 @@
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -14,6 +17,14 @@ from .auth import (
 from .capabilities import capabilities
 from .database import get_db
 from .models import Session as LoginSession, User
+from .guidance import (
+    ACKNOWLEDGED,
+    DECLINED,
+    SHARED,
+    GuidanceError,
+    guide,
+    navigation_guidance,
+)
 
 app = FastAPI(title="SwarHaq", version="0.1.0")
 
@@ -84,6 +95,11 @@ def feature_status():
     return capabilities()
 
 
+@app.get("/guidance/navigation/{section}")
+def screen_guidance(section: str, actor=Depends(current_user)):
+    return navigation_guidance(actor.role, section)
+
+
 @app.get("/dashboard")
 def read_dashboard(actor=Depends(current_user), db: Session = Depends(get_db)):
     return domain.dashboard(db, actor)
@@ -119,12 +135,37 @@ from sqlalchemy.exc import IntegrityError
 
 @app.exception_handler(IntegrityError)
 async def conflict_handler(request, exc):
-    from fastapi.responses import JSONResponse
+    return await guidance_error_handler(
+        request,
+        GuidanceError(
+            409,
+            "A conflicting record already exists. Refresh and review again.",
+            "ऐसा रिकॉर्ड पहले से है। ताज़ा रिकॉर्ड खोलकर फिर जाँचें।",
+        ),
+    )
 
+
+@app.exception_handler(GuidanceError)
+async def guidance_error_handler(request, exc):
     return JSONResponse(
-        status_code=409,
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "guidance": exc.guidance},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request_handler(request, exc):
+    import json
+
+    response = await request_validation_exception_handler(request, exc)
+    return JSONResponse(
+        status_code=422,
         content={
-            "detail": "A conflicting record already exists. Refresh and review again."
+            **json.loads(response.body),
+            "guidance": guide(
+                "Some fields could not be read. Check the required fields, quantity, rate and date, then try again.",
+                "कुछ जानकारी पढ़ी नहीं जा सकी। ज़रूरी जानकारी, संख्या, दर और तारीख जाँचें, फिर कोशिश करें।",
+            ),
         },
     )
 
@@ -160,14 +201,7 @@ def draft_create(
                     old.version += 1
             context.draft_id = draft.id
         view = batch_service.draft_view(db, draft)
-        return {
-            "draft": view,
-            "response_text": (
-                batch_service.QUESTIONS[view["missing"][0]]
-                if view["missing"]
-                else view["readback"]
-            ),
-        }
+        return batch_service.draft_response(view)
 
     return write_once(
         db,
@@ -202,14 +236,7 @@ def draft_update(
             data.fields.model_dump(mode="json", exclude_unset=True),
         )
         view = batch_service.draft_view(db, draft)
-        return {
-            "draft": view,
-            "response_text": (
-                batch_service.QUESTIONS[view["missing"][0]]
-                if view["missing"]
-                else view["readback"]
-            ),
-        }
+        return batch_service.draft_response(view)
 
     return write_once(
         db,
@@ -247,7 +274,7 @@ def batch_share(
     actor=Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    return write_once(
+    batch = write_once(
         db,
         actor,
         data.request_id,
@@ -257,6 +284,7 @@ def batch_share(
             db, actor, batch_id, data.expected_version, data.request_id
         ),
     )
+    return {**batch, "guidance": SHARED}
 
 
 @app.get("/pending")
@@ -275,7 +303,7 @@ def batch_acknowledge(
     actor=Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    return write_once(
+    batch = write_once(
         db,
         actor,
         data.request_id,
@@ -291,6 +319,12 @@ def batch_acknowledge(
             data.request_id,
         ),
     )
+    return {
+        **batch,
+        "guidance": (
+            ACKNOWLEDGED if batch["acknowledgement"] == "acknowledged" else DECLINED
+        ),
+    }
 
 
 @app.post("/voice/turn")

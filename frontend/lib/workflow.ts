@@ -1,6 +1,15 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { api, type Batch, type User } from "./api";
+import { api, ApiError, type Batch, type User } from "./api";
+import { connectionIssue, type Guidance } from "./guidance";
+import { useSpeechGuidance } from "./speech";
+
+const refreshIssue: Guidance = {
+  text: {
+    en: "The dashboard did not refresh. Use Refresh to load current records.",
+    hi: "डैशबोर्ड रीफ़्रेश नहीं हुआ। मौजूदा रिकॉर्ड के लिए रीफ़्रेश दबाएं।",
+  },
+};
 export type Fields = {
   batch_id?: string;
   contractor_id?: string;
@@ -18,6 +27,7 @@ export type Draft = {
   fields: Fields;
   missing: string[];
   readback: string;
+  guidance: Guidance;
   potential_paise: number;
   batch_id?: string;
 };
@@ -26,26 +36,44 @@ export type Result = {
   response_text?: string;
   batch?: Batch;
   interpretation?: string;
+  guidance?: Guidance;
+  navigation?: string;
 };
 
 export function useWorkflow(
   user: User | null,
   refresh: () => Promise<void>,
   onBatch: (batch: Batch) => void,
+  onNavigate: (section: string) => void,
 ) {
+  const speech = useSpeechGuidance(user?.id);
+  const { announce, clear } = speech;
   const [thread, setThread] = useState(""),
     [draft, setDraft] = useState<Draft | null>(null),
-    [message, setMessage] = useState(""),
-    [error, setError] = useState(""),
+    [refreshFailed, setRefreshFailed] = useState(false),
+    [parserFallback, setParserFallback] = useState(false),
     [busy, setBusy] = useState(false),
     [command, setCommand] = useState("");
   const retry = useRef<{ fingerprint: string; id: string } | null>(null);
-  useEffect(() => {
+  const activeRequest = useRef(false);
+  const session = useRef(0);
+  const navigation = useRef(0);
+
+  function reset() {
+    session.current++;
+    navigation.current++;
+    activeRequest.current = false;
+    clear();
     setDraft(null);
-    setMessage("");
-    setError("");
     setCommand("");
+    setBusy(false);
+    setRefreshFailed(false);
+    setParserFallback(false);
     retry.current = null;
+  }
+
+  useEffect(() => {
+    reset();
     if (!user) {
       setThread("");
       return;
@@ -54,68 +82,105 @@ export function useWorkflow(
     const id = sessionStorage.getItem(key) || crypto.randomUUID();
     sessionStorage.setItem(key, id);
     setThread(id);
-    let active = true;
+    const current = session.current;
+    const view = navigation.current;
     api<Result>(`/voice/threads/${id}`)
       .then((r) => {
-        if (active) setDraft(r.draft || null);
+        if (current !== session.current) return;
+        if (r.draft) {
+          const recovered = r.draft;
+          if (!activeRequest.current) {
+            setDraft((previous) => previous ?? recovered);
+          }
+          if (view === navigation.current) announce(recovered.guidance);
+        } else {
+          api<Guidance>("/guidance/navigation/work")
+            .then((guidance) => {
+              if (current === session.current && view === navigation.current)
+                announce(guidance);
+            })
+            .catch(() => {});
+        }
       })
       .catch(() => {});
-    return () => {
-      active = false;
-    };
   }, [user?.id]);
-  function receive(result: Result) {
+
+  function receive(result: Result, announceResponse: boolean) {
     if (result.draft !== undefined) setDraft(result.draft);
-    setMessage(
-      [
-        result.draft && result.response_text === result.draft.readback
-          ? "Draft ready. Review the exact terms below, then send haan or nahi."
-          : result.response_text,
-        result.interpretation === "AI unavailable; supported parser used"
-          ? result.interpretation
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" "),
-    );
+    if (!announceResponse) return;
+    if (result.navigation) onNavigate(result.navigation);
     if (result.batch) onBatch(result.batch);
+    setParserFallback(
+      result.interpretation === "AI unavailable; supported parser used",
+    );
+    if (result.guidance) announce(result.guidance);
+  }
+
+  function reportError(error: unknown) {
+    announce(
+      error instanceof ApiError && error.guidance
+        ? error.guidance
+        : connectionIssue,
+      true,
+    );
+  }
+
+  async function guideScreen(section: string) {
+    const id = ++navigation.current;
+    speech.allowNext();
+    clear();
+    setParserFallback(false);
+    try {
+      const guidance = await api<Guidance>(`/guidance/navigation/${section}`);
+      if (id === navigation.current) announce(guidance);
+    } catch (error) {
+      if (id === navigation.current) reportError(error);
+    }
   }
   async function mutate(
     path: string,
     body: Record<string, unknown>,
     method = "POST",
   ) {
-    if (busy) return null;
+    if (activeRequest.current) return null;
+    activeRequest.current = true;
+    const current = session.current;
+    const view = ++navigation.current;
+    speech.allowNext();
+    clear();
     const fingerprint = JSON.stringify({ path, body, method });
     if (retry.current?.fingerprint !== fingerprint)
       retry.current = { fingerprint, id: crypto.randomUUID() };
     setBusy(true);
-    setError("");
+    setRefreshFailed(false);
+    setParserFallback(false);
     try {
       const result = await api<Result>(path, {
         method,
         body: JSON.stringify({ ...body, request_id: retry.current.id }),
       });
-      receive(result);
+      if (current !== session.current) return null;
+      receive(result, view === navigation.current);
       retry.current = null;
       try {
         await refresh();
       } catch {
-        setError(
-          "Your action was saved. The dashboard could not refresh; use Refresh to load current records.",
-        );
+        if (current === session.current) setRefreshFailed(true);
       }
       return result;
     } catch (e) {
-      setError((e as Error).message);
+      if (current === session.current && view === navigation.current)
+        reportError(e);
       return null;
     } finally {
-      setBusy(false);
+      if (current === session.current) {
+        activeRequest.current = false;
+        setBusy(false);
+      }
     }
   }
   async function send(text = command) {
     if (!text.trim() || !thread) return;
-    if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
     const result = await mutate("/voice/turn", {
       text,
       thread_id: thread,
@@ -127,24 +192,29 @@ export function useWorkflow(
   }
   async function reloadDraft() {
     if (!draft) return;
+    const id = ++navigation.current;
+    speech.allowNext();
     try {
       const current = await api<Draft>(`/drafts/${draft.id}`);
+      if (id !== navigation.current) return;
       setDraft(current);
-      setError("");
-      setMessage("Latest draft loaded. Review before confirming.");
+      announce(current.guidance);
     } catch (e) {
-      setError((e as Error).message);
+      if (id === navigation.current) reportError(e);
     }
   }
   return {
     thread,
     draft,
-    message,
-    error,
+    speech,
+    refreshNotice: refreshFailed ? refreshIssue.text[speech.language] : null,
+    parserFallback,
     busy,
     command,
     setCommand,
-    receive,
+    reset,
+    reportError,
+    guideScreen,
     mutate,
     send,
     reloadDraft,

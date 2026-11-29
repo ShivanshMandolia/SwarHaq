@@ -1,7 +1,7 @@
 import hashlib
 import json
-from fastapi import HTTPException
 from sqlalchemy import select
+from .guidance import GuidanceError
 from .models import RequestResult, User
 
 
@@ -23,7 +23,11 @@ def write_once(db, actor, request_id, scope, payload, operation):
     previous = db.get(RequestResult, (actor.id, request_id))
     if previous:
         if previous.fingerprint != fingerprint:
-            raise HTTPException(409, "Request ID already used for a different action.")
+            raise GuidanceError(
+                409,
+                "Request ID already used for a different action.",
+                "यह अनुरोध नंबर पहले इस्तेमाल हो चुका है। स्क्रीन रीफ़्रेश करें और फिर कोशिश करें।",
+            )
         return previous.result
     result = operation()
     db.add(

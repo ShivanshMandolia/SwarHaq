@@ -1,8 +1,8 @@
-from fastapi import HTTPException
 from sqlalchemy import select
 from .models import Batch, Event, User
 from .snapshots import snapshot_for
 from .transactions import digest
+from .guidance import GuidanceError
 
 
 def visible_batches(db, actor):
@@ -27,7 +27,7 @@ def get_batch(db, actor, batch_id, lock=False):
             and (batch.contractor_id != actor.id or batch.visibility != "shared")
         )
     ):
-        raise HTTPException(404, "Batch not found.")
+        raise GuidanceError(404, "Batch not found.", "बैच नहीं मिला। सूची में से कोई बैच चुनें।")
     return batch
 
 

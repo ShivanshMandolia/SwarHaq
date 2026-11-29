@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 NUMBERS = {
@@ -45,6 +45,32 @@ DAYS = {
     "रविवार": 6,
 }
 
+NAVIGATION_COMMANDS = {
+    "work": (
+        "open my work",
+        "open issued work",
+        "mera kaam kholo",
+        "मेरा काम खोलें",
+        "मेरा काम खोलो",
+    ),
+    "money": (
+        "open my money",
+        "open payments",
+        "mera hisaab kholo",
+        "मेरा हिसाब खोलें",
+        "मेरा हिसाब खोलो",
+    ),
+    "records": (
+        "open my records",
+        "mere record kholo",
+        "मेरे रिकॉर्ड खोलें",
+        "मेरे रिकॉर्ड खोलो",
+    ),
+    "pending": ("open acknowledgements", "पुष्टि बाकी खोलें", "पुष्टि बाकी खोलो"),
+    "workers": ("open workers", "कामगार सूची खोलें", "कामगार सूची खोलो"),
+    "help": ("help", "open help", "madad", "मदद"),
+}
+
 
 def normalize(text):
     text = text.lower().translate(str.maketrans("०१२३४५६७८९", "0123456789"))
@@ -63,6 +89,9 @@ def parse(text, missing=None, today=None):
         return {"intent": "deny", "fields": {}}
     if bare in ["cancel", "radd", "रद्द"]:
         return {"intent": "cancel", "fields": {}}
+    for section, commands in NAVIGATION_COMMANDS.items():
+        if bare in commands:
+            return {"intent": "navigate", "section": section, "fields": {}}
     query = re.search(r"\b(show|list|balance|hisaab|dikhao|query)\b|हिसाब|दिखाओ", text)
     ref = re.search(r"\b([a-z][a-z0-9-]*\d[a-z0-9-]*)\b", text)
     if query:
@@ -81,6 +110,7 @@ def parse(text, missing=None, today=None):
         "shirt",
         "embroidery",
         "ब्लाउज",
+        "ब्लाउज़",
         "कुर्ता",
         "कमीज",
         "कढ़ाई",
@@ -88,6 +118,7 @@ def parse(text, missing=None, today=None):
         if item in text:
             fields["item"] = {
                 "ब्लाउज": "blouse",
+                "ब्लाउज़": "blouse",
                 "कुर्ता": "kurta",
                 "कमीज": "shirt",
                 "कढ़ाई": "embroidery",
@@ -97,7 +128,7 @@ def parse(text, missing=None, today=None):
         r"(?:quantity|qty|pieces|count|मात्रा)\s*(?:to|is|=|:)?\s*(-?\d+(?:\.\d+)?)",
         text,
     ) or re.search(
-        r"(?<![\w.-])(-?\d+(?:\.\d+)?)\s*(?:blouses?|kurtas?|shirts?|pieces?|पीस|ब्लाउज|कुर्ता)",
+        r"(?<![\w.-])(-?\d+(?:\.\d+)?)\s*(?:blouses?|kurtas?|shirts?|pieces?|पीस|ब्लाउज़|ब्लाउज|कुर्ता)",
         text,
     )
     rate = re.search(
@@ -117,6 +148,7 @@ def parse(text, missing=None, today=None):
                 "intent": "invalid",
                 "fields": {},
                 "error": "Quantity must be a whole number.",
+                "error_hi": "पीस की संख्या पूर्ण संख्या में बताएं।",
             }
         fields["quantity"] = int(q)
     if rate:
@@ -126,6 +158,7 @@ def parse(text, missing=None, today=None):
                 "intent": "invalid",
                 "fields": {},
                 "error": "Rate must have at most two decimal places.",
+                "error_hi": "दर में दशमलव के बाद अधिक से अधिक दो अंक दें।",
             }
         fields["rate_paise"] = int(r)
     iso = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
@@ -158,6 +191,7 @@ def parse(text, missing=None, today=None):
                 "intent": "invalid",
                 "fields": {},
                 "error": "Use whole pieces and at most two decimal places for rupees.",
+                "error_hi": "पीस की संख्या पूर्ण रखें। रुपये की राशि में दशमलव के बाद अधिक से अधिक दो अंक दें।",
             }
         fields[missing] = int(number)
     intent = (

@@ -1,3 +1,14 @@
+import type { Guidance } from "./guidance";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly guidance?: Guidance,
+  ) {
+    super(message);
+  }
+}
+
 export async function api<T = any>(
   path: string,
   init?: RequestInit,
@@ -9,10 +20,11 @@ export async function api<T = any>(
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok)
-    throw new Error(
+    throw new ApiError(
       typeof data.detail === "string"
         ? data.detail
         : "Please check the entered values and try again.",
+      data.guidance,
     );
   return data as T;
 }

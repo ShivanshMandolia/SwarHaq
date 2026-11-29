@@ -3,9 +3,10 @@ import hmac
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, Request
 from sqlalchemy.orm import Session as DBSession
 from .database import get_db
+from .guidance import GuidanceError
 from .models import Session, User
 
 
@@ -44,7 +45,7 @@ def current_user(request: Request, db: DBSession = Depends(get_db)):
     if not session or session.expires_at.replace(tzinfo=timezone.utc) < datetime.now(
         timezone.utc
     ):
-        raise HTTPException(401, "Sign in to continue.")
+        raise GuidanceError(401, "Sign in to continue.", "आगे बढ़ने के लिए साइन इन करें।")
     return db.get(User, session.user_id)
 
 
