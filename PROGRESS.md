@@ -38,6 +38,7 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - The browser provides language selection, replay, mute and stop. Private details require an explicit playback action and a matching local voice. General guidance can play after the user enables voice. On-screen text stays available and the app starts muted.
 - Verified with an isolated no-key Docker stack. The production build and TypeScript passed. All 25 PostgreSQL tests, all 3 speech-engine tests, the HTTP smoke test and the A104/B205 rehearsal passed.
 - Browser verification covered a Hinglish command, a Hindi clarification and consent-gated readback, mute/stop/replay, a Hindi save message, and switching guidance to English. Hindi text fallback was verified because the test browser had no Hindi voice. Speech playback logic was tested with simulated browser voices.
+- Final SpeechOutput check added slow, normal and fast speeds and separated the browser adapter from the provider-independent player. All five speech tests and TypeScript passed. The production Docker build passed. In the browser, Hindi and slow speed survived a reload, with voice muted and the Hindi text fallback visible.
 
 ## Phases 3–11 — Pending
 No future write workflows implemented.

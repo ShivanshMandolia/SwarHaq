@@ -9,7 +9,8 @@ Next.js 16 / React 19 / TypeScript / Tailwind / local shadcn-style Button and Ra
 - `frontend/app/page.tsx`: account sign-in, role navigation, dashboard and batch details.
 - `frontend/components/batch-workflow.tsx`: manual fields, exact draft readback, correction, sharing, contractor review and composer.
 - `frontend/lib/workflow.ts`: actor-thread pointer, persisted draft recovery, stable request IDs across uncertain retries and explicit submissions.
-- `frontend/components/speech-output.tsx` and `frontend/lib/speech.ts` provide bilingual guidance, replay, mute, stop and fallback. `frontend/lib/speech-engine.ts` manages the active browser utterance.
+- `frontend/components/speech-output.tsx` and `frontend/lib/speech.ts` provide bilingual guidance, replay, mute, stop, speed control and fallback. Language and speed persist per account in browser storage. Audio starts muted on each sign-in.
+- `frontend/lib/speech-engine.ts` enforces one active utterance through `SpeechProvider`. `frontend/lib/browser-speech.ts` is the default adapter. It detects voices on startup and on `voiceschanged`, prefers matching local voices, and needs no API key.
 - `backend/app/guidance.py` provides bilingual templates with a general `text` prompt and optional consent-gated `details`.
 - `backend/app/main.py`: authenticated API boundary and idempotency wrappers.
 - `backend/app/batches.py`: sole write service for draft/issue/share/acknowledge operations.
@@ -60,7 +61,9 @@ Read docs/COMMANDS.md. Supported bounded English/Hinglish/Hindi inputs create wo
 
 LLM extraction is optional and Pydantic-validated. Agent reply templates are generated from validated backend state and require no LLM provider. The live Google Gemini account is a separate optional integration. Wispr Flow supplies external dictation and real device audio remains a manual check.
 
-Future payment, evidence, rework and dispute endpoints can return `guidance` alongside their existing data. Set `text.en` and `text.hi` to prompts safe to speak in public. Put amounts, dates, notes and other sensitive values in `details.en` and `details.hi`. Send completion guidance after the mutation has committed. The shared UI announces general prompts after the user turns voice on. It speaks details only on an explicit click with a matching local voice. All guidance can also be read on screen.
+Reuse `SpeechOutput` for payment, evidence, rework and dispute flows and all subsequent agent features. Return `guidance` alongside existing data for clarification, confirmation, navigation, errors and successful operations. Set `text.en` and `text.hi` to prompts safe to speak in public. Put amounts, dates, notes and other sensitive values in `details.en` and `details.hi`. Send completion guidance after the mutation has committed. The shared UI selects the persisted response language independently of input, including Hinglish. It announces general prompts after the user turns voice on and speaks details only on an explicit click with a matching local voice. All guidance can also be read on screen.
+
+Add a future provider such as Sarvam AI as an optional `SpeechProvider` adapter. It must report language availability, respect playback speed, cancel on `AbortSignal`, and refuse `localOnly` requests if it sends text off-device. Keep browser speech available without external credentials. Test the adapter boundary and retain the text fallback in both languages.
 
 ## Environment and accounts
 

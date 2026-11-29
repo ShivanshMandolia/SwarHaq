@@ -40,7 +40,7 @@ Use separate browser profiles for simultaneous roles. All names, records and cre
 
 Wispr Flow runs externally: focus the command field, dictate, wait for insertion, review, then Send. Typing follows the identical backend workflow.
 
-Choose **English** or **हिन्दी** and select **Turn voice on** in the composer. **Replay** repeats the general prompt. **Stop** interrupts it and **Mute** turns off playback. For quantities, rates, dates and other private details, review the text and press **Read details aloud** when you are ready to hear it. This action needs a local voice in the selected language. The full text stays visible if the browser has no matching voice. Browser speech requires no additional API key.
+Choose **English** or **हिन्दी** and select **Turn voice on** in the composer. Choose a **Speech speed** of slow, normal or fast. Language and speed are remembered on this device. **Replay** repeats the general prompt. **Stop** interrupts it and **Mute** turns off playback. For quantities, rates, dates and other private details, review the text and press **Read details aloud** when you are ready to hear it. This action needs a local voice in the selected language. The full text stays visible if the browser has no matching voice. Browser speech requires no additional API key.
 
 No-key commands are documented in [docs/COMMANDS.md](docs/COMMANDS.md). An optional OpenAI-compatible provider may improve field extraction. Set secrets only in your local ignored `.env` after choosing a provider; never put real keys in Git or chat. The supported parser remains available without a key.
 

@@ -1,73 +1,61 @@
 import type { Guidance, Language } from "./guidance";
 
-const locales = { en: "en-IN", hi: "hi-IN" };
+export const speechRates = [0.75, 1, 1.25] as const;
+export type SpeechRate = (typeof speechRates)[number];
 export type PlaybackFailure = "playback" | "privateVoice";
 
-export function selectVoice(
-  voices: SpeechSynthesisVoice[],
-  language: Language,
-  localOnly = false,
-) {
-  const candidates = voices.filter(
-    (voice) =>
-      voice.lang.toLowerCase().split(/[-_]/)[0] === language &&
-      (!localOnly || voice.localService),
-  );
-  return (
-    candidates.find(
-      (voice) => voice.localService && voice.lang === locales[language],
-    ) ??
-    candidates.find((voice) => voice.localService) ??
-    candidates.find((voice) => voice.lang === locales[language]) ??
-    candidates[0]
-  );
+export type SpeechRequest = {
+  text: string;
+  language: Language;
+  rate: SpeechRate;
+  localOnly: boolean;
+};
+
+export interface SpeechProvider {
+  hasVoice(language: Language, localOnly: boolean): boolean;
+  onAvailabilityChange(listener: () => void): () => void;
+  speak(request: SpeechRequest, signal: AbortSignal): Promise<void>;
 }
 
 export function createSpeechPlayer(
-  synth: Pick<SpeechSynthesis, "getVoices" | "speak" | "cancel">,
-  makeUtterance: (text: string) => SpeechSynthesisUtterance,
+  provider: SpeechProvider,
   reportFailure: (failure: PlaybackFailure | null) => void,
 ) {
-  let current: SpeechSynthesisUtterance | null = null;
+  let active: AbortController | null = null;
 
   function stop() {
-    if (!current) return;
-    current = null;
-    synth.cancel();
+    const previous = active;
+    active = null;
+    previous?.abort();
   }
 
-  function play(
+  async function play(
     guidance: Guidance,
     language: Language,
+    rate: SpeechRate,
     privateDetails = false,
   ) {
     stop();
     reportFailure(null);
-    const phrase = (privateDetails ? guidance.details : guidance.text)?.[
+    const text = (privateDetails ? guidance.details : guidance.text)?.[
       language
     ];
-    if (!phrase) return;
-    const voice = selectVoice(synth.getVoices(), language, privateDetails);
-    if (!voice) {
+    if (!text) return;
+    if (!provider.hasVoice(language, privateDetails)) {
       if (privateDetails) reportFailure("privateVoice");
       return;
     }
-    const utterance = makeUtterance(phrase);
-    utterance.voice = voice;
-    utterance.lang = voice.lang;
-    utterance.rate = 0.9;
-    function finish(failed: boolean) {
-      if (current !== utterance) return;
-      current = null;
-      if (failed) reportFailure("playback");
-    }
-    utterance.onend = () => finish(false);
-    utterance.onerror = () => finish(true);
-    current = utterance;
+    const controller = new AbortController();
+    active = controller;
     try {
-      synth.speak(utterance);
+      await provider.speak(
+        { text, language, rate, localOnly: privateDetails },
+        controller.signal,
+      );
     } catch {
-      finish(true);
+      if (!controller.signal.aborted) reportFailure("playback");
+    } finally {
+      if (active === controller) active = null;
     }
   }
 

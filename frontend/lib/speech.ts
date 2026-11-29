@@ -4,19 +4,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Guidance, Language, LocalizedText } from "./guidance";
 import {
   createSpeechPlayer,
-  selectVoice,
+  speechRates,
   type PlaybackFailure,
+  type SpeechProvider,
+  type SpeechRate,
 } from "./speech-engine";
+import { browserSpeechProvider } from "./browser-speech";
 
 const enabled: LocalizedText = {
   en: "Spoken guidance is on. Use the command field or choose a section in the menu.",
   hi: "बोलकर मार्गदर्शन चालू है। कमांड बॉक्स या मेन्यू से कोई हिस्सा चुनें।",
 };
 
-export function useSpeechGuidance(actorId?: string) {
+export function useSpeechGuidance(
+  actorId?: string,
+  createProvider: () => SpeechProvider | null = browserSpeechProvider,
+) {
   const [language, setLanguage] = useState<Language>("en");
+  const [rate, setRate] = useState<SpeechRate>(1);
   const [muted, setMuted] = useState(true);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [available, setAvailable] = useState({ en: false, hi: false });
   const [failure, setFailure] = useState<PlaybackFailure | null>(null);
   const [message, setMessage] = useState<{
     guidance: Guidance;
@@ -25,7 +32,11 @@ export function useSpeechGuidance(actorId?: string) {
   const latest = useRef<Guidance | null>(null);
   const player = useRef<ReturnType<typeof createSpeechPlayer> | null>(null);
   const interrupted = useRef(false);
-  const settings = useRef({ language: "en" as Language, muted: true });
+  const settings = useRef({
+    language: "en" as Language,
+    rate: 1 as SpeechRate,
+    muted: true,
+  });
 
   const stop = useCallback(() => player.current?.stop(), []);
 
@@ -37,41 +48,50 @@ export function useSpeechGuidance(actorId?: string) {
   }, [stop]);
 
   useEffect(() => {
-    if (
-      !("speechSynthesis" in window) ||
-      !("SpeechSynthesisUtterance" in window)
-    )
+    const provider = createProvider();
+    if (!provider) {
+      setAvailable({ en: false, hi: false });
       return;
-    const synth = window.speechSynthesis;
-    player.current = createSpeechPlayer(
-      synth,
-      (text) => new SpeechSynthesisUtterance(text),
-      setFailure,
-    );
-    const updateVoices = () => setVoices(synth.getVoices());
+    }
+    player.current = createSpeechPlayer(provider, setFailure);
+    const updateVoices = () =>
+      setAvailable({
+        en: provider.hasVoice("en", false),
+        hi: provider.hasVoice("hi", false),
+      });
+    const unsubscribe = provider.onAvailabilityChange(updateVoices);
     updateVoices();
-    synth.addEventListener("voiceschanged", updateVoices);
     return () => {
-      synth.removeEventListener("voiceschanged", updateVoices);
+      unsubscribe();
       stop();
       player.current = null;
     };
-  }, [stop]);
+  }, [createProvider, stop]);
 
   useEffect(() => {
     clear();
     const savedLanguage =
       actorId && localStorage.getItem(`swarhaq-language-${actorId}`);
+    const savedRate =
+      actorId && localStorage.getItem(`swarhaq-speech-rate-${actorId}`);
     const preferred = savedLanguage === "hi" ? "hi" : "en";
-    settings.current = { language: preferred, muted: true };
+    const preferredRate =
+      speechRates.find((option) => String(option) === savedRate) ?? 1;
+    settings.current = {
+      language: preferred,
+      rate: preferredRate,
+      muted: true,
+    };
     setLanguage(preferred);
+    setRate(preferredRate);
     setMuted(true);
     interrupted.current = false;
   }, [actorId, clear]);
 
   const play = useCallback((guidance: Guidance, privateDetails = false) => {
-    const { language, muted } = settings.current;
-    if (!muted) player.current?.play(guidance, language, privateDetails);
+    const { language, rate, muted } = settings.current;
+    if (!muted)
+      void player.current?.play(guidance, language, rate, privateDetails);
   }, []);
 
   const announce = useCallback(
@@ -101,6 +121,15 @@ export function useSpeechGuidance(actorId?: string) {
     if (actorId) localStorage.setItem(`swarhaq-language-${actorId}`, value);
   }
 
+  function changeRate(value: SpeechRate) {
+    stop();
+    setFailure(null);
+    settings.current.rate = value;
+    setRate(value);
+    if (actorId)
+      localStorage.setItem(`swarhaq-speech-rate-${actorId}`, String(value));
+  }
+
   function toggleMute() {
     const value = !settings.current.muted;
     settings.current.muted = value;
@@ -118,11 +147,13 @@ export function useSpeechGuidance(actorId?: string) {
 
   return {
     language,
+    rate,
     muted,
     message,
     failure,
-    hasVoice: Boolean(selectVoice(voices, language)),
+    hasVoice: available[language],
     changeLanguage,
+    changeRate,
     toggleMute,
     interrupt,
     allowNext,

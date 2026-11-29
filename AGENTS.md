@@ -9,6 +9,8 @@ Implement only the phases assigned by the user. Current scope: Phases 1–2; nex
 - Store money as integer paise. Potential value is not earned wages. Later operations use the same deterministic domain layer as commands.
 - All writes validate actors, exact versions and idempotency. Business history is append-only.
 - Wispr Flow is external dictation into a textarea, never an assumed SDK. Submit only on explicit Send.
+- Reuse the Phase 2 `SpeechOutput` module for agent responses and navigation in every later phase. Return validated Hindi and English `guidance` for clarifications, confirmation, corrections, errors, and committed outcomes. Display and speak the user's persisted language regardless of input language, including Hinglish.
+- Keep browser SpeechSynthesis as the default TTS provider. Detect language voices dynamically, show text when no suitable voice is available, and keep replay, mute, stop, and speed controls. Put sensitive data in the consent-gated details field and keep one active utterance. Any future provider, including Sarvam AI, plugs into `SpeechProvider` as an optional adapter and honors the local-only requirement for sensitive details. Default startup and speech must need no API key.
 - LLM output is untrusted field extraction, never authority to approve, calculate balances or execute SQL.
 - No real data or credentials in Git. Optional keys belong in ignored `.env` files.
 - Mark unbuilt features Pending with their phase in the centralized capability registry.

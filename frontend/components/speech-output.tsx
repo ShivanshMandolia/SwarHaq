@@ -3,6 +3,12 @@
 import { RotateCcw, Square, Volume2, VolumeX } from "lucide-react";
 import { Button } from "./ui/button";
 import type { SpeechGuidance } from "@/lib/speech";
+import { speechRates, type SpeechRate } from "@/lib/speech-engine";
+
+const speedLabels = {
+  en: { 0.75: "Slow", 1: "Normal", 1.25: "Fast" },
+  hi: { 0.75: "धीमी", 1: "सामान्य", 1.25: "तेज़" },
+};
 
 export function SpeechMessage({
   speech,
@@ -71,6 +77,22 @@ export function SpeechControls({ speech }: { speech: SpeechGuidance }) {
           <option value="hi" lang="hi">
             हिन्दी
           </option>
+        </select>
+        <label htmlFor="speech-speed">
+          {hi ? "आवाज़ की गति" : "Speech speed"}
+        </label>
+        <select
+          id="speech-speed"
+          value={speech.rate}
+          onChange={(event) =>
+            speech.changeRate(Number(event.target.value) as SpeechRate)
+          }
+        >
+          {speechRates.map((rate) => (
+            <option key={rate} value={rate}>
+              {speedLabels[speech.language][rate]} ({rate}×)
+            </option>
+          ))}
         </select>
         <Button
           variant="outline"
