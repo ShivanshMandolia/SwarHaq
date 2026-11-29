@@ -1,0 +1,54 @@
+from datetime import date, datetime, timezone
+from uuid import uuid4
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+from .database import Base
+
+def uid():
+    return str(uuid4())
+
+def now():
+    return datetime.now(timezone.utc)
+
+class User(Base):
+    __tablename__ = 'users'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(120), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    role: Mapped[str] = mapped_column(String(20))
+    __table_args__ = (CheckConstraint("role IN ('worker','contractor')"),)
+
+class Session(Base):
+    __tablename__ = 'sessions'
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+class Batch(Base):
+    __tablename__ = 'batches'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    worker_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
+    contractor_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
+    item: Mapped[str] = mapped_column(String(120))
+    quantity: Mapped[int] = mapped_column(Integer)
+    rate_paise: Mapped[int] = mapped_column(Integer)
+    due_date: Mapped[date] = mapped_column(Date)
+    material_notes: Mapped[str] = mapped_column(String(1000), default='')
+    visibility: Mapped[str] = mapped_column(String(16), default='private')
+    acknowledgement: Mapped[str] = mapped_column(String(20), default='not_shared')
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    terms_version: Mapped[int] = mapped_column(Integer, default=1)
+    is_demo: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (CheckConstraint('quantity > 0 AND quantity <= 1000000'), CheckConstraint('rate_paise > 0 AND rate_paise <= 100000000'), CheckConstraint("visibility IN ('private','shared')"),)
+
+class Event(Base):
+    __tablename__ = 'events'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    batch_id: Mapped[str] = mapped_column(ForeignKey('batches.id'), index=True)
+    actor_id: Mapped[str] = mapped_column(ForeignKey('users.id'))
+    type: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[dict] = mapped_column(JSON)
+    request_id: Mapped[str] = mapped_column(String(100), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -1,0 +1,681 @@
+"use client";
+import { useEffect, useState } from "react";
+import {
+  AudioLines,
+  BriefcaseBusiness,
+  Wallet,
+  FolderHeart,
+  CircleHelp,
+  LogOut,
+  LockKeyhole,
+  Check,
+  Clock3,
+  Plus,
+  ChevronRight,
+  ShieldCheck,
+  Users,
+  PackageCheck,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Scissors,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  api,
+  money,
+  type Batch,
+  type User,
+  type Dashboard,
+  type Capabilities,
+} from "@/lib/api";
+
+export default function Home() {
+  const [user, setUser] = useState<User | null>(null),
+    [ready, setReady] = useState(false),
+    [data, setData] = useState<Dashboard | null>(null),
+    [caps, setCaps] = useState<Capabilities | null>(null);
+  const [tab, setTab] = useState("work"),
+    [selected, setSelected] = useState<Batch | null>(null),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [email, setEmail] = useState("worker@swarhaq.demo"),
+    [password, setPassword] = useState("WorkerDemo123!");
+  const [command, setCommand] = useState("");
+  async function refresh() {
+    setData(await api("/dashboard"));
+    setCaps(await api("/capabilities"));
+  }
+  useEffect(() => {
+    api<User>("/auth/me")
+      .then(async (u) => {
+        setUser(u);
+        await refresh();
+      })
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, []);
+  async function login(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      setUser(
+        await api("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        }),
+      );
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function logout() {
+    await api("/auth/logout", { method: "POST" });
+    setUser(null);
+    setData(null);
+    setSelected(null);
+    setTab("work");
+  }
+  const worker = user?.role === "worker";
+  const nav = worker
+    ? [
+        {
+          id: "work",
+          label: "My Work",
+          hi: "मेरा काम",
+          icon: BriefcaseBusiness,
+        },
+        { id: "money", label: "My Money", hi: "मेरा हिसाब", icon: Wallet },
+        {
+          id: "records",
+          label: "My Records",
+          hi: "मेरे रिकॉर्ड",
+          icon: FolderHeart,
+        },
+        { id: "help", label: "Help & Review", hi: "मदद", icon: CircleHelp },
+      ]
+    : [
+        {
+          id: "work",
+          label: "Issued Work",
+          hi: "दिया हुआ काम",
+          icon: BriefcaseBusiness,
+        },
+        {
+          id: "pending",
+          label: "Acknowledgements",
+          hi: "पुष्टि बाकी",
+          icon: PackageCheck,
+        },
+        { id: "workers", label: "Workers", hi: "कारीगर", icon: Users },
+        { id: "money", label: "Payments", hi: "हिसाब", icon: Wallet },
+        { id: "help", label: "Help & Review", hi: "मदद", icon: CircleHelp },
+      ];
+  if (!ready)
+    return (
+      <main className="loading">
+        <AudioLines size={36} />
+        <p>Opening your workspace…</p>
+      </main>
+    );
+  if (!user)
+    return (
+      <main className="login-page">
+        <section className="login-story">
+          <Brand />
+          <div className="story-body">
+            <span className="eyebrow">HAR KAAM KA HISAAB</span>
+            <h1>
+              Your work.
+              <br />
+              Your record.
+              <br />
+              <em>Your voice.</em>
+            </h1>
+            <p>
+              A little more clarity for every piece you make. Keep your work,
+              agreed rates and shared records together.
+            </p>
+            <div className="story-promise">
+              <ShieldCheck />
+              Your records stay in your hands.
+            </div>
+          </div>
+          <span className="story-foot">
+            Built for the people behind every stitch.
+          </span>
+        </section>
+        <section className="login-panel">
+          <div className="login-form">
+            <span className="pill">FICTIONAL DEMO WORKSPACE</span>
+            <h2>Welcome to SwarHaq</h2>
+            <p className="muted">
+              Choose a demo account to explore your workspace.
+            </p>
+            <div className="account-choices">
+              {["worker", "contractor"].map((role) => (
+                <button
+                  key={role}
+                  className={
+                    email.startsWith(role)
+                      ? "account-choice active"
+                      : "account-choice"
+                  }
+                  onClick={() => {
+                    setEmail(`${role}@swarhaq.demo`);
+                    setPassword(
+                      role === "worker"
+                        ? "WorkerDemo123!"
+                        : "ContractorDemo123!",
+                    );
+                  }}
+                >
+                  {role === "worker" ? <Scissors /> : <BriefcaseBusiness />}
+                  <strong>
+                    {role === "worker" ? "I’m a worker" : "I’m a contractor"}
+                  </strong>
+                  <small>
+                    {role === "worker"
+                      ? "Shabana’s workspace"
+                      : "Aslam’s workspace"}
+                  </small>
+                </button>
+              ))}
+            </div>
+            <form onSubmit={login}>
+              <label>
+                Email
+                <input
+                  type="email"
+                  required
+                  autoComplete="username"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+              {error && (
+                <p role="alert" className="error">
+                  {error}
+                </p>
+              )}
+              <Button type="submit" disabled={busy} className="w-full">
+                {busy ? "Signing in…" : "Open my workspace"}
+              </Button>
+            </form>
+            <p className="login-note">
+              <LockKeyhole size={16} />
+              Separate accounts. Private records. No API key needed.
+            </p>
+          </div>
+        </section>
+      </main>
+    );
+  const t = data?.totals || {};
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <aside className="sidebar">
+        <Brand />
+        <div className="workspace-label">
+          {worker ? "WORKER WORKSPACE" : "CONTRACTOR WORKSPACE"}
+        </div>
+        <nav aria-label="Main navigation">
+          {nav.map((n) => (
+            <button
+              key={n.id}
+              aria-current={tab === n.id ? "page" : undefined}
+              className={`nav-item ${tab === n.id ? "active" : ""}`}
+              onClick={() => {
+                setTab(n.id);
+                setSelected(null);
+              }}
+            >
+              <n.icon size={21} />
+              <span>
+                {n.label}
+                <small lang="hi">{n.hi}</small>
+              </span>
+              {n.id === "pending" && !!data?.pending_count && (
+                <span className="nav-count">{data.pending_count}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="private-note">
+            <ShieldCheck size={21} />
+            <strong>
+              {worker ? "Your record, your choice" : "Shared with permission"}
+            </strong>
+            <p>
+              {worker
+                ? "Only records you choose to share can be seen by your contractor."
+                : "You see only work explicitly shared with your account."}
+            </p>
+          </div>
+          <div className="profile">
+            <span className="avatar">{user.name[0]}</span>
+            <span>
+              <strong>{user.name}</strong>
+              <small>{worker ? "Worker" : "Contractor"} · Demo</small>
+            </span>
+            <button aria-label="Sign out" onClick={logout}>
+              <LogOut size={19} />
+            </button>
+          </div>
+        </div>
+      </aside>
+      <div className="workspace">
+        <header className="topbar">
+          <span className="mobile-brand">
+            SwarHaq <AudioLines size={20} />
+          </span>
+          <span className="breadcrumb">
+            My workspace <span>/</span> {nav.find((n) => n.id === tab)?.label}
+          </span>
+          <span className="demo-indicator">Fictional demo data</span>
+          <button className="mobile-logout" aria-label="Sign out" onClick={logout}>
+            <LogOut size={19} />
+          </button>
+        </header>
+        <main id="main" className="main-content">
+          <div className="page-heading">
+            <div>
+              <span className="eyebrow">
+                {worker ? "A LITTLE CLARITY, EVERY DAY" : "A CLEARER HANDOVER"}
+              </span>
+              <h1>
+                {selected
+                  ? `Batch ${selected.id}`
+                  : tab === "work"
+                    ? `${worker ? "Namaste, Shabana" : "Hello, Aslam"}.`
+                    : nav.find((n) => n.id === tab)?.label}
+              </h1>
+              <p className="muted">
+                {selected
+                  ? "Your work terms, all in one place."
+                  : worker
+                    ? "Your hard work deserves a clear record."
+                    : "Keep shared work and acknowledgements in view."}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              onClick={() => refresh().catch((e) => setError(e.message))}
+            >
+              <RefreshCw size={16} />
+              Refresh
+            </Button>
+          </div>
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          {selected ? (
+            <section className="panel detail">
+              <button className="text-button" onClick={() => setSelected(null)}>
+                Back to work
+              </button>
+              <div className="section-heading">
+                <h2>{selected.item}</h2>
+                <Status batch={selected} />
+              </div>
+              <div className="detail-grid">
+                {[
+                  ["Pieces", selected.quantity],
+                  ["Rate / piece", money(selected.rate_paise)],
+                  ["Potential value", money(selected.potential_paise)],
+                  ["Due date", selected.due_date],
+                  ["Worker", selected.worker],
+                  ["Contractor", selected.contractor],
+                  ["Visibility", selected.visibility],
+                  ["Terms version", selected.terms_version],
+                  ["Record version", selected.version],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <span className="muted">{k}</span>
+                    <strong>{v}</strong>
+                  </div>
+                ))}
+              </div>
+              <h3>Material notes</h3>
+              <p>{selected.material_notes || "No material notes added."}</p>
+              <p className="info-note">
+                Potential value becomes earned wages only after accepted work is
+                confirmed. Returns and payment entry are Pending · Phase 3.
+              </p>
+              {selected.is_demo && (
+                <p className="muted">
+                  Fictional historical example. No real worker or payment is
+                  represented.
+                </p>
+              )}
+            </section>
+          ) : (
+            <>
+              {(tab === "work" || tab === "money") && (
+                <>
+                  <div className="stats-grid">
+                    <Stat
+                      label="Potential earnings"
+                      value={money(t.potential_paise || 0)}
+                      note="Value of issued work"
+                      icon={BriefcaseBusiness}
+                    />
+                    <Stat
+                      label="Confirmed payable"
+                      value={money(t.payable_paise || 0)}
+                      note="From confirmed accepted work"
+                      icon={Check}
+                    />
+                    <Stat
+                      label="Payments received"
+                      value={money(t.received_paise || 0)}
+                      note="Confirmed receipts"
+                      icon={Wallet}
+                    />
+                    <Stat
+                      label="Confirmed outstanding"
+                      value={money(t.balance_paise || 0)}
+                      note="Payable less received"
+                      icon={Clock3}
+                      highlight
+                    />
+                  </div>
+                  {tab === "work" && (
+                    <div className="work-banner">
+                      <div className="banner-icon">
+                        <AudioLines size={28} />
+                      </div>
+                      <div>
+                        <h2>Say it. Review it. Keep a record.</h2>
+                        <p>
+                          Use Wispr Flow in the command field, or simply type.
+                        </p>
+                      </div>
+                      <span className="pill">
+                        {caps && caps.phase >= 2
+                          ? "VOICE + TEXT"
+                          : "VOICE · PHASE 2"}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+              {(tab === "work" || tab === "records" || tab === "pending") && (
+                <section className="panel">
+                  <div className="section-heading">
+                    <div>
+                      <h2>
+                        {tab === "pending"
+                          ? "Waiting for your review"
+                          : tab === "records"
+                            ? "Your work records"
+                            : "Your batches"}{" "}
+                        <span className="count">
+                          {data?.batches.filter(
+                            (b) =>
+                              tab !== "pending" ||
+                              b.acknowledgement === "pending",
+                          ).length || 0}
+                        </span>
+                      </h2>
+                      <p className="muted">
+                        {tab === "pending"
+                          ? "Review the exact shared terms before responding."
+                          : "Every batch has its own terms and its own story."}
+                      </p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      disabled
+                      title="Pending · Phase 2"
+                    >
+                      <Plus size={17} />
+                      New batch <small>Phase 2</small>
+                    </Button>
+                  </div>
+                  <div className="batch-list">
+                    {data?.batches
+                      .filter(
+                        (b) =>
+                          tab !== "pending" || b.acknowledgement === "pending",
+                      )
+                      .map((b) => (
+                        <button
+                          className="batch-row"
+                          key={b.id}
+                          onClick={() => setSelected(b)}
+                        >
+                          <span className="batch-icon">
+                            <Scissors size={24} />
+                          </span>
+                          <span className="batch-main">
+                            <strong>
+                              {b.item} <span className="batch-id">{b.id}</span>
+                            </strong>
+                            <span>
+                              {worker ? b.contractor : b.worker} · {b.quantity}{" "}
+                              pieces × {money(b.rate_paise)}
+                            </span>
+                            <small>
+                              {b.is_demo ? "Fictional sample · " : ""}Due{" "}
+                              {b.due_date}
+                            </small>
+                          </span>
+                          <span className="batch-value">
+                            <strong>{money(b.potential_paise)}</strong>
+                            <small>potential value</small>
+                          </span>
+                          <Status batch={b} />
+                          <ChevronRight className="row-chevron" size={18} />
+                        </button>
+                      ))}
+                    {!data?.batches.filter(
+                      (b) =>
+                        tab !== "pending" || b.acknowledgement === "pending",
+                    ).length && (
+                      <div className="empty-state">
+                        <PackageCheck size={34} />
+                        <h3>
+                          {tab === "pending"
+                            ? "All caught up"
+                            : "A fresh start"}
+                        </h3>
+                        <p>
+                          No{" "}
+                          {tab === "pending"
+                            ? "shared records waiting for review"
+                            : "batches to display"}
+                          .
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+              {tab === "money" && (
+                <section className="panel">
+                  <h2>Keep each amount clear</h2>
+                  <div className="money-breakdown">
+                    <div>
+                      <span>Pending / rework</span>
+                      <strong>{money(t.pending_paise || 0)}</strong>
+                    </div>
+                    <div>
+                      <span>Disputed work</span>
+                      <strong>{money(t.disputed_paise || 0)}</strong>
+                    </div>
+                  </div>
+                  <p className="info-note">
+                    These amounts are separate from confirmed payable wages.
+                    Historical seed outcomes are read-only examples. Recording
+                    returns, wages and payments is Pending · Phase 3.
+                  </p>
+                </section>
+              )}
+              {tab === "workers" && (
+                <section className="panel">
+                  <h2>Workers with shared records</h2>
+                  {data?.workers.map((w) => (
+                    <div className="worker-row" key={w.id}>
+                      <span className="avatar">{w.name[0]}</span>
+                      <strong>{w.name}</strong>
+                      <span className="muted">Fictional demo account</span>
+                    </div>
+                  ))}
+                  <h3>Returned work</h3>
+                  <p className="muted">
+                    Return entry and review · Pending · Phase 3
+                  </p>
+                </section>
+              )}
+              {tab === "help" && (
+                <section className="panel">
+                  <h2>A workspace that speaks your language</h2>
+                  <p>
+                    Focus the command field. Dictate using your configured Wispr
+                    Flow shortcut, wait for the completed text, then press Send.
+                    You can always type instead.
+                  </p>
+                  <p>
+                    Spoken playback is optional. A private record stays private
+                    until you explicitly share it. Sharing is a request for
+                    acknowledgement, not proof of agreement.
+                  </p>
+                  <h3>Feature availability</h3>
+                  <div className="capability-list">
+                    {caps?.features.map((f) => (
+                      <div key={f.id}>
+                        <span>{f.label}</span>
+                        <span
+                          className={
+                            f.status === "Working" ? "badge green" : "badge"
+                          }
+                        >
+                          {f.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="info-note">{caps?.ai_status}</p>
+                  <p className="muted">
+                    Private help notes and formal review · Pending · Phase 6
+                  </p>
+                </section>
+              )}
+            </>
+          )}
+          <footer className="content-footer">
+            <ShieldCheck size={15} />
+            Worker-controlled records. Shared only by choice.
+            <span>Phases {caps?.phase === 2 ? "1–2" : "1"} · SwarHaq</span>
+          </footer>
+        </main>
+        <section className="composer" aria-label="Voice and text commands">
+          <div className="composer-heading">
+            <AudioLines size={20} />
+            <strong>Your voice, a clear record</strong>
+            <span>{caps?.ai_status || "AI enhancement: key not set"}</span>
+          </div>
+          <label className="sr-only" htmlFor="command">
+            Command · dictate with Wispr Flow or type
+          </label>
+          <div className="composer-input">
+            <textarea
+              id="command"
+              rows={2}
+              placeholder="Dictate with Wispr Flow, or type your work details…"
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+            />
+            <Button disabled title="Command processing · Pending Phase 2">
+              <Send size={18} />
+              Send
+            </Button>
+          </div>
+          <p>
+            Focus this field → dictate → review → Send. Commands become
+            available in Phase 2.
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}
+function Brand() {
+  return (
+    <div className="brand">
+      <span>
+        <AudioLines size={27} />
+      </span>
+      <div>
+        SwarHaq<small lang="hi">स्वर से हक़ तक</small>
+      </div>
+    </div>
+  );
+}
+function Stat({
+  label,
+  value,
+  note,
+  icon: Icon,
+  highlight = false,
+}: {
+  label: string;
+  value: string;
+  note: string;
+  icon: typeof Wallet;
+  highlight?: boolean;
+}) {
+  return (
+    <section className={`stat ${highlight ? "highlight" : ""}`}>
+      <div>
+        <span>{label}</span>
+        <Icon size={19} />
+      </div>
+      <strong>{value}</strong>
+      <small>{note}</small>
+    </section>
+  );
+}
+function Status({ batch }: { batch: Batch }) {
+  return (
+    <span
+      className={`badge ${batch.visibility === "private" ? "private" : batch.acknowledgement === "acknowledged" ? "green" : batch.acknowledgement === "declined" ? "declined" : ""}`}
+    >
+      {batch.visibility === "private" ? (
+        <LockKeyhole size={13} />
+      ) : batch.acknowledgement === "acknowledged" ? (
+        <Check size={14} />
+      ) : (
+        <Clock3 size={13} />
+      )}{" "}
+      {batch.visibility === "private"
+        ? "Only you"
+        : batch.acknowledgement === "acknowledged"
+          ? "Acknowledged"
+          : batch.acknowledgement === "declined"
+            ? "Declined"
+            : "Awaiting review"}
+    </span>
+  );
+}
