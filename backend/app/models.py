@@ -73,6 +73,23 @@ class Event(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class SettlementProposal(Base):
+    __tablename__ = "settlement_proposals"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    batch_id: Mapped[str] = mapped_column(ForeignKey("batches.id"), index=True)
+    proposer_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(12))
+    payload: Mapped[dict] = mapped_column(JSON)
+    snapshot_hash: Mapped[str] = mapped_column(String(64))
+    batch_version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        CheckConstraint("kind IN ('return','payment')"),
+        CheckConstraint("status IN ('pending','confirmed','declined')"),
+    )
+
+
 class Draft(Base):
     __tablename__ = "drafts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

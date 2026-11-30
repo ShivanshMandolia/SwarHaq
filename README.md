@@ -6,7 +6,7 @@ SwarHaq is a voice-first work and wage record for home-based garment workers. A 
 
 The idea is to connect each batch's terms to its later returns, acceptance and payments, so a worker can understand what was agreed, what is confirmed, and what is still unresolved. A private note is not proof of another person's agreement. Contractor acknowledgement is always a separate authenticated action.
 
-## This release: Phases 1–2
+## This release: Phases 1–3
 
 - Separate worker and contractor sign-in and dashboards, backed by one PostgreSQL database.
 - Batch details and a consistent breakdown of potential value, confirmed wages, received payments and outstanding balance.
@@ -17,7 +17,16 @@ The idea is to connect each batch's terms to its later returns, acceptance and p
 - Exact-version contractor acknowledgement or decline, retaining the worker's record.
 - LangGraph orchestration, server-side authorization, append-only business events and idempotent writes.
 
-Returns, actual wage acceptance and payment entry begin in Phase 3. Evidence begins in Phase 4. Later features are visibly Pending; issuing or acknowledging a batch never creates earned wages.
+- Exact-quantity returns and worker approval of accepted work. The contractor proposes a single-batch payment and the worker confirms receipt separately.
+- Confirmed outstanding wages, rework and disputed amounts, a financial timeline and a reviewable WhatsApp receipt. Issuing or acknowledging a batch leaves earned wages at zero.
+
+Evidence and later phases are visibly Pending.
+
+### Return and payment commands
+
+On an acknowledged demo batch A104, the contractor can type or dictate `return A104 accepted 19 rework 4 disputed 2 reason stains` and separately send `haan` to submit. The worker sends `review return A104` and separately confirms. For a 25-piece batch at ₹80, this establishes ₹1,520 payable.
+
+The contractor sends `payment A104 1520 reference CASH-1` and separately confirms the proposal. The worker sends `review payment A104` followed by a separate confirmation after receiving it. Use `balance A104`, `why A104` and `receipt A104` to open the balance, timeline and share preview. Forms and buttons are available in batch details. `nahi` cancels a contractor preview or declines a pending worker proposal. `cancel` leaves a pending proposal for later review. WhatsApp opens only after explicit review, and the user chooses the recipient and sends it.
 
 ## Start locally
 

@@ -41,5 +41,11 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - Final SpeechOutput check added slow, normal and fast speeds and separated the browser adapter from the provider-independent player. All five speech tests and TypeScript passed. The production Docker build passed. In the browser, Hindi and slow speed survived a reload, with voice muted and the Hindi text fallback visible.
 - Phase 2 workflow audit added Wispr Flow command support for sharing a saved private batch and for the assigned contractor's acknowledgement or decline. A separate confirmation is bound to the reviewed actor, thread, version and snapshot. All 28 PostgreSQL tests passed. The no-key Docker build and smoke test passed. The browser verified private creation, sharing with review recovery after reload, and a separate contractor acknowledgement in Hindi using typed text in the Wispr Flow command field. Real dictation and audible Hindi playback remain device checks. The roadmap order and phase numbers were preserved.
 
-## Phases 3–11 — Pending
-No future write workflows implemented.
+## Phase 3 — complete
+
+- Contractor proposes one complete return with accepted, rework, rejected and disputed counts. The worker's separate decision on that exact proposal establishes accepted wages. Rework, rejected and disputed values stay separate.
+- A contractor records a single-batch payment with a reference. The worker independently confirms receipt. The confirmed balance uses only confirmed return and receipt events in integer paise. The timeline explains each event and the receipt preview requires review before offering WhatsApp.
+- No-key production Compose build and migration from revision `002b`: passed. The HTTP rehearsal against the migrated database verified A104 at 25 × ₹80, with ₹1,520 payable, ₹320 rework and ₹160 disputed. The confirmed receipt brought outstanding wages to ₹0. Incorrect quantities, unauthorized action, duplicate confirmation and reference, and B205 isolation were checked.
+- PostgreSQL regression: 30 passed. SQLite regression: 28 passed, 2 PostgreSQL-only checks skipped. TypeScript, HTTP smoke and all five speech engine tests passed.
+
+## Phases 4–11 — Pending

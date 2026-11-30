@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-from . import batch_review, domain
+from . import batch_review, domain, settlement
 from .auth import (
     COOKIE_SECURE,
     create_session,
@@ -131,6 +131,36 @@ from .schemas import (
 from .transactions import write_once
 from .models import Conversation
 from sqlalchemy.exc import IntegrityError
+from typing import Literal
+
+
+class SettlementPreparation(VersionRequest):
+    thread_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    action: Literal["return", "payment", "review"]
+    fields: dict = Field(default_factory=dict)
+
+
+@app.get("/batches/{batch_id}/timeline")
+def batch_timeline(batch_id: str, actor=Depends(current_user), db: Session = Depends(get_db)):
+    result = settlement.timeline(db, actor, batch_id)
+    return {**result, "guidance": settlement.financial_guidance(result["batch"], "timeline")}
+
+
+@app.get("/batches/{batch_id}/receipt")
+def batch_receipt(batch_id: str, actor=Depends(current_user), db: Session = Depends(get_db)):
+    return settlement.receipt(db, actor, batch_id)
+
+
+@app.post("/batches/{batch_id}/settlement/prepare")
+def prepare_settlement(batch_id: str, data: SettlementPreparation, actor=Depends(current_user), db: Session = Depends(get_db)):
+    def operation():
+        context = db.get(Conversation, (actor.id, data.thread_id))
+        if context is None:
+            context = Conversation(actor_id=actor.id, thread_id=data.thread_id)
+            db.add(context)
+        return settlement.prepare(db, actor, context, batch_id, data.action, data.fields, data.expected_version)
+
+    return write_once(db, actor, data.request_id, f"prepare_settlement:{batch_id}", data.model_dump(), operation)
 
 
 @app.exception_handler(IntegrityError)
@@ -361,7 +391,9 @@ def thread_read(
             else None
         ),
         **(
-            batch_review.recover(db, actor, context.batch_review)
+            (settlement if context.batch_review.get("module") == "settlement" else batch_review).recover(
+                db, actor, context.batch_review
+            )
             if context and context.batch_review
             else {}
         ),

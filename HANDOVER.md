@@ -16,18 +16,18 @@ Next.js 16 / React 19 / TypeScript / Tailwind / local shadcn-style Button and Ra
 - `backend/app/batches.py`: sole write service for draft/issue/share/acknowledge operations.
 - `backend/app/domain.py`: authorized batch reads and central integer-paise projection.
 - `backend/app/agent/`: graph, bounded parser and optional untrusted LLM field extractor.
-- `backend/app/capabilities.py`: one registry; Phases 3–11 stay Pending.
+- `backend/app/capabilities.py`: one registry. Phases 4–11 are Pending.
 - `db/`: migrations and idempotent fictional seed. `scripts/`: startup, smoke and intentional demo reset.
 
 ## Schema and migrations
 
 Revision `001`: users, hashed server sessions, batches and business events. Revision `002`: drafts, actor/thread conversations and actor/request idempotency results; PostgreSQL trigger forbids UPDATE/DELETE of business events.
 
-Phase 2 follow-up migration `002b` adds the pending saved-batch voice review to the actor's conversation. It binds a review ID to a batch version, snapshot hash and action. Phase 3 still starts with migration `003` and uses `002b` as its parent revision.
+Phase 2 follow-up migration `002b` adds the pending saved-batch voice review to the actor's conversation. It binds a review ID to a batch version, snapshot hash and action. Phase 3 migration `003` adds `settlement_proposals` for actor-separated return and payment approvals. Its parent is `002b`.
 
 `batches` stores worker/contractor IDs, item, positive quantity, integer `rate_paise`, due date, material notes, visibility, acknowledgement, record `version`, `terms_version` and demo label. `drafts` stores private proposed fields, actor, version, status and committed batch reference. `events` stores actor, type, immutable payload/snapshot and unique request key. No return/payment/evidence schema is invented yet.
 
-Startup: wait for database → `alembic upgrade head` → `db/seed.py` → Uvicorn. Add revision `003` for Phase 3. Inside the API container run `alembic current`; migrations live in `/app/db/migrations`. Named volume persists data. Do not use `Base.metadata.create_all` for deployment; that is used only in isolated test schemas.
+Startup waits for PostgreSQL, runs `alembic upgrade head` and `db/seed.py`, then starts Uvicorn. Inside the API container run `alembic current` to see the active revision. Migrations live in `/app/db/migrations`. The named volume persists data. Use `Base.metadata.create_all` only in isolated test schemas.
 
 All current writes serialize on the actor's user row. Shared batch operations also lock the batch row. A request fingerprint binds route, payload and actor/request ID. Exact replays return the original result before version checks. Different payload with the same ID returns 409. The event, state and idempotency result commit atomically. Business-event request keys are digests of actor/request pairs.
 
@@ -78,6 +78,8 @@ Worker `worker@swarhaq.demo` / `WorkerDemo123!`; contractor `contractor@swarhaq.
 Use the exact commands in README.md. Docker: `docker compose up --build`, main app http://localhost:3000. Smoke: `python scripts/smoke.py`. PostgreSQL suite: `docker compose run --rm --no-deps -e TEST_DATABASE_URL=postgresql+psycopg://swarhaq_demo:local_demo_only@db:5432/swarhaq api python -m pytest -q`. Tests use isolated generated schemas and remove only those schemas. Fast local tests use a disposable SQLite file per test and skip PostgreSQL concurrency checks. Frontend: npm ci, npm run typecheck, npm run build.
 
 ## Developer 2: Phases 3–4
+
+Phase 3 is implemented in `settlement.py`, the original LangGraph workflow and the batch settlement panel. The API contracts are `POST /batches/{id}/settlement/prepare` with `thread_id`, `request_id`, `expected_version`, `action` and `fields`; `GET /batches/{id}/timeline`; and `GET /batches/{id}/receipt`. Confirm through a separate `/voice/turn` containing the review ID. One pending proposal per batch is enforced under its row lock. The immutable events establish wages and receipts. `scripts/e2e_phase3.py` checks the real HTTP workflow on the acknowledged A104 produced by the Phase 2 rehearsal. See README for command examples.
 
 1. Keep Phase 2 regression tests, privacy and no-key Docker startup passing. Add separate phase commits/tags.
 2. Phase 3: versioned return proposal with disjoint accepted/rework/disputed quantities, worker confirmation of undisputed work, full-return count conservation, one-batch payment proposal and separate worker receipt confirmation. Model entities/events in migration 003. Extend the central projection from confirmed events; never turn issue acknowledgement into payable wages.

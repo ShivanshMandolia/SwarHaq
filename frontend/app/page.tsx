@@ -27,6 +27,7 @@ import {
 } from "@/components/batch-workflow";
 import { useWorkflow } from "@/lib/workflow";
 import { SpeechMessage } from "@/components/speech-output";
+import { SettlementPanel } from "@/components/settlement-panel";
 import {
   api,
   money,
@@ -48,11 +49,13 @@ export default function Home() {
     [email, setEmail] = useState("worker@swarhaq.demo"),
     [password, setPassword] = useState("WorkerDemo123!");
   const [showNew, setShowNew] = useState(false);
+  const [panel, setPanel] = useState("settlement");
   const workflow = useWorkflow(
     user,
     refresh,
-    (batch) => {
+    (batch, nextPanel) => {
       setSelected(batch);
+      if (nextPanel) setPanel(nextPanel);
       setTab("work");
       setShowNew(false);
     },
@@ -417,10 +420,15 @@ export default function Home() {
                   disabled={workflow.busy}
                   onClick={() => workflow.send("nahi")}
                 >
-                  {workflow.speech.language === "hi"
-                    ? "समीक्षा रद्द करें"
-                    : "Cancel review"}
+                  {workflow.review.negative_label
+                    ? workflow.speech.language === "hi" ? "प्रस्ताव अस्वीकार करें" : workflow.review.negative_label
+                    : workflow.speech.language === "hi" ? "समीक्षा रद्द करें" : "Cancel review"}
                 </Button>
+                {workflow.review.negative_label && (
+                  <Button variant="outline" disabled={workflow.busy} onClick={() => workflow.send("cancel")}>
+                    {workflow.speech.language === "hi" ? "बाद में फैसला करें" : "Decide later"}
+                  </Button>
+                )}
               </div>
             </section>
           )}
@@ -492,7 +500,7 @@ export default function Home() {
               <p>{selected.material_notes || "No material notes added."}</p>
               <p className="info-note">
                 Potential value becomes earned wages only after accepted work is
-                confirmed. Returns and payment entry are Pending · Phase 3.
+                confirmed.
               </p>
               {selected.is_demo && (
                 <p className="muted">
@@ -500,6 +508,7 @@ export default function Home() {
                   represented.
                 </p>
               )}
+              <SettlementPanel key={selected.id} batch={selected} user={user} workflow={workflow} panel={panel} onPanel={setPanel} />
               {!workflow.review && (
                 <BatchActions
                   batch={selected}
@@ -573,8 +582,7 @@ export default function Home() {
                         <span className="count">
                           {data?.batches.filter(
                             (b) =>
-                              tab !== "pending" ||
-                              b.acknowledgement === "pending",
+                              tab !== "pending" || b.acknowledgement === "pending",
                           ).length || 0}
                         </span>
                       </h2>
@@ -612,6 +620,7 @@ export default function Home() {
                           key={b.id}
                           onClick={() => {
                             setSelected(b);
+                            setPanel("settlement");
                             void workflow.guideScreen("batch");
                           }}
                         >
@@ -677,9 +686,22 @@ export default function Home() {
                   </div>
                   <p className="info-note">
                     These amounts are separate from confirmed payable wages.
-                    Historical seed outcomes are read-only examples. Recording
-                    returns, wages and payments is Pending · Phase 3.
                   </p>
+                  <h3>{worker ? "Open balances and proposals" : "Confirmed dues and pending receipts"}</h3>
+                  <div className="batch-list">
+                    {data?.batches.filter((b) => b.balance_paise > 0 || b.settlement_pending).map((b) => (
+                      <button className="batch-row" key={b.id} onClick={() => {
+                        setSelected(b);
+                        setPanel("settlement");
+                        void workflow.send(`balance ${b.id}`);
+                      }}>
+                        <span className="batch-main"><strong>{b.id} · {b.item}</strong>
+                          {b.settlement_pending && <small>Worker {b.settlement_pending} confirmation pending</small>}
+                        </span>
+                        <span className="batch-value"><strong>{money(b.balance_paise)}</strong><small>confirmed outstanding</small></span>
+                      </button>
+                    ))}
+                  </div>
                 </section>
               )}
               {tab === "workers" && (
@@ -692,10 +714,6 @@ export default function Home() {
                       <span className="muted">Fictional demo account</span>
                     </div>
                   ))}
-                  <h3>Returned work</h3>
-                  <p className="muted">
-                    Return entry and review · Pending · Phase 3
-                  </p>
                 </section>
               )}
               {tab === "help" && (
@@ -739,7 +757,7 @@ export default function Home() {
           <footer className="content-footer">
             <ShieldCheck size={15} />
             Worker-controlled records. Shared only by choice.
-            <span>Phases {caps?.phase === 2 ? "1–2" : "1"} · SwarHaq</span>
+            <span>Phases {caps && caps.phase > 1 ? `1–${caps.phase}` : "1"} · SwarHaq</span>
           </footer>
         </main>
         <Composer
