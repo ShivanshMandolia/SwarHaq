@@ -65,4 +65,22 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - The in-app browser verified focus restoration, inert typing and unmarked insertion, manual Send, Hindi language selection and visible fallback, camera correction without a frame, Back, and receipt preparation before a manual WhatsApp link. The browser clipboard bridge did not exercise the trusted native paste path. Windows Chrome automation ended before establishing a test session. The user deferred live Wispr Flow, audible playback and physical camera checks to the device.
 - The developer diagnostics are off by default. They show recent speech submissions, starts, completions, stops, errors and unavailable voices without including transcripts or guidance text.
 
+### Phase 4.1 spoken reply repair
+
+- Playback diagnostics reproduced a reply being cancelled before start when the voice provider's UI effect was torn down. Playback now survives listener reattachment. Ordinary typing can continue while a reply finishes.
+- Added same-language on-device Hindi and English synthesis as a fallback for missing browser voices or playback failure. Test voice exercises the built-in path. Private readback can be requested per reply or explicitly enabled for the current session.
+- The production browser reported started and completed playback for a Hindi and an English sample, a Hindi command reply, and a consented English financial readback. Both built-in voices generated non-silent audio samples. Physical speaker output could not be confirmed from the test session. TypeScript, the production Docker build, the same-origin smoke test and all 13 frontend speech and input tests passed.
+
+### Phase 4.1 voice conversation setup
+
+- The larger Start voice conversation button asks for Hindi or English. Reply language is held until the user changes it. The command field receives focus after the opening prompt.
+- Opt-in auto-send accepts trusted single-line paste into the empty, ready voice field. It waits 1.2 seconds, allowing cancellation, and preserves the same separate confirmation and backend checks. Typing and insertions the browser does not expose as native paste stay manual.
+- The production build, smoke test, TypeScript, all 15 frontend tests and all 37 PostgreSQL tests passed. The browser verified both language choices, restored focus, retained manual Send and reset auto-send between conversations. The browser automation did not reproduce Wispr Flow's native paste event, so the desktop finish control needs a live check.
+
+### Phase 4.1 contextual deadline replies
+
+- `ikkis June 2027` and `इक्कीस जून २०२७` now answer the deadline question without a model call. Invalid, incomplete or ambiguous dates get a targeted clarification and leave the draft unchanged.
+- The optional Gemini prompt interprets short Hindi, Hinglish and English replies using the question's field name. Tests use mocked provider replies. Existing draft and approval checks stay in place.
+- The local API was rebuilt and passed the smoke test. All 42 PostgreSQL tests passed, including deadline corrections and contextual model isolation.
+
 ## Phases 5–11 — Pending

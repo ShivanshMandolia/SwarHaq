@@ -46,6 +46,7 @@ test("playback uses the selected language and speed, and details need a separate
   assert.equal(spoken[1].text, guidance.details.en);
   assert.equal(spoken[1].voice, english);
   assert.equal(spoken[1].rate, 1.25);
+  spoken[1].onstart();
   spoken[1].onend();
   await Promise.all([first, second]);
 });
@@ -102,4 +103,12 @@ test("a playback failure preserves the text fallback", async () => {
   await playback;
   assert.equal(failures.at(-1), "playback");
   assert.equal(guidance.text.en, "Review the draft.");
+});
+
+test("a browser that ends an utterance without starting it reports a failure", async () => {
+  const { player, spoken, failures } = fixture([english]);
+  const playback = player.play(guidance, "en", 1);
+  spoken[0].onend();
+  await playback;
+  assert.equal(failures.at(-1), "playback");
 });

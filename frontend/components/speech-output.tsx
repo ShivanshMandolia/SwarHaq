@@ -44,19 +44,32 @@ export function SpeechMessage({
 
 export function SpeechControls({ speech }: { speech: SpeechGuidance }) {
   const hi = speech.language === "hi";
+  const source = speech.playback?.source === "built-in"
+    ? (hi ? "बिल्ट-इन आवाज़" : "Built-in voice")
+    : (hi ? "ब्राउज़र की आवाज़" : "Browser voice");
+  const playback = speech.playback?.source &&
+    (speech.playback.state === "started"
+      ? (hi ? `${source} बोल रही है।` : `${source} is speaking.`)
+      : speech.playback.state === "completed"
+        ? (hi ? `${source} ने जवाब पूरा किया।` : `${source} finished playback.`)
+        : null);
   const fallback =
-    speech.failure === "privateVoice"
+    speech.failure === "blocked"
+      ? hi
+        ? "ब्राउज़र ने ऑडियो रोक दिया है। आवाज़ जाँचें दबाएं।"
+        : "The browser blocked audio playback. Select Test voice."
+      : speech.failure === "privateVoice"
       ? hi
         ? "निजी विवरण पढ़ने के लिए डिवाइस पर हिंदी आवाज़ चाहिए। विवरण स्क्रीन पर पढ़ें।"
         : "Private details need a local English voice. Read the details on screen."
       : speech.failure === "playback"
         ? hi
-          ? "आवाज़ नहीं चल सकी। स्क्रीन पर संदेश पढ़ें या फिर सुनें दबाएं।"
-          : "Playback failed. Read the on-screen guidance or try Replay."
+          ? "आवाज़ नहीं चल सकी। आवाज़ जाँचें दबाएं या स्क्रीन पर संदेश पढ़ें।"
+          : "Playback failed. Select Test voice or read the on-screen reply."
         : !speech.hasVoice
           ? hi
-            ? "ब्राउज़र में हिंदी आवाज़ उपलब्ध नहीं है। मार्गदर्शन स्क्रीन पर पढ़ें।"
-            : "This browser has no English voice available. Read the guidance on screen."
+            ? "इस ब्राउज़र में हिंदी ऑडियो उपलब्ध नहीं है। मार्गदर्शन स्क्रीन पर पढ़ें।"
+            : "English audio is unavailable in this browser. Read the on-screen guidance."
           : null;
   return (
     <div className="speech-settings" lang={speech.language}>
@@ -99,6 +112,13 @@ export function SpeechControls({ speech }: { speech: SpeechGuidance }) {
         <Button
           variant="outline"
           className="speech-button"
+          onClick={speech.testVoice}
+        >
+          {hi ? "आवाज़ जाँचें" : "Test voice"}
+        </Button>
+        <Button
+          variant="outline"
+          className="speech-button"
           onClick={speech.toggleMute}
         >
           {speech.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
@@ -123,17 +143,34 @@ export function SpeechControls({ speech }: { speech: SpeechGuidance }) {
           variant="outline"
           className="speech-button"
           disabled={speech.muted}
-          onClick={speech.interrupt}
+          onClick={() => speech.interrupt()}
         >
           <Square size={13} />
           {hi ? "रोकें" : "Stop"}
         </Button>
       </div>
+      <details className="voice-options">
+        <summary>{hi ? "आवाज़ के विकल्प" : "Voice options"}</summary>
+        <div className="speech-controls">
+          <label htmlFor="speech-source">{hi ? "आवाज़ का स्रोत" : "Voice source"}</label>
+          <select id="speech-source" value={speech.preferBuiltIn ? "built-in" : "auto"}
+            onChange={(event) => speech.changeSource(event.target.value === "built-in")}>
+            <option value="auto">{hi ? "ब्राउज़र, फिर बिल्ट-इन" : "Browser, then built-in"}</option>
+            <option value="built-in">{hi ? "बिल्ट-इन आवाज़" : "Built-in voice"}</option>
+          </select>
+          <label>
+            <input type="checkbox" checked={speech.autoDetails}
+              onChange={(event) => speech.changeAutoDetails(event.target.checked)} />
+            {" "}{hi ? "इस सत्र में निजी विवरण भी बोलें" : "Speak private details aloud in this session"}
+          </label>
+        </div>
+      </details>
       {fallback && (
         <p className="speech-fallback" role="status">
           {fallback}
         </p>
       )}
+      {!fallback && playback && <p className="speech-fallback" role="status">{playback}</p>}
     </div>
   );
 }

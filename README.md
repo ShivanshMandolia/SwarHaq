@@ -48,15 +48,17 @@ Use separate browser profiles for simultaneous roles. All names, records and cre
 
 ## Voice and optional AI
 
-1. Sign in and select **Start voice mode**. Wait for **Your turn**, then use your configured Wispr Flow Desktop shortcut.
-2. Finish each command with **bhejo** or **भेजो**, for example `show S001, bhejo`. If the transcript was inserted without the marker, dictate `bhejo` in a separate insertion or use **Send**.
-3. Confirm in a separate turn, for example `haan, bhejo`, `nahi, bhejo`, or `cancel, bhejo`. Voice mode restores focus for the next turn after the reply.
+1. Sign in and select **Start voice conversation**. Tick **Automatically send finished dictation** if you want hands-free submission, then choose **English** or **हिन्दी**.
+2. Wait for **Your turn**, then use your configured Wispr Flow Desktop shortcut or controls. Say `show S001` and finish dictation in Wispr Flow. With auto-send enabled, SwarHaq sends the single-line transcript after a short cancellation window.
+3. Confirm separately with `haan`, `nahi` or `cancel`. The selected reply language stays in effect. SwarHaq restores focus after each reply.
 
-SwarHaq recognizes the explicit marker in the focused field while voice mode is on. The page cannot identify a pasted insertion as coming from Wispr Flow. Ordinary typing and inserts without the marker stay in the field. Turn off voice mode to paste text literally. Conventional Send, navigation and forms stay available.
+The browser sees Wispr Flow's insertion as a paste. While auto-send is on, only paste text you mean to send. Press Escape, edit the transcript, or select **Cancel auto-send** to keep it in the field. Typing remains manual. Use **Send** if auto-send is off or the browser inserts the text in a different way. The optional `bhejo` marker still works in voice mode.
 
-Choose **English** or **हिन्दी**, or say `language Hindi, bhejo`. Language and speed are remembered on this device. Say `replay, bhejo` or press **Replay** to hear the last general response. **Stop** interrupts playback and **Mute** turns it off. Use **Read details aloud** or say `read details aloud, bhejo` each time you want sensitive quantities, rates, dates or balances spoken. These details use a matching local voice. The text stays visible whenever a voice is unavailable.
+Choose **English** or **हिन्दी**, or say `language Hindi`. Language and speed are remembered on this device. Use **Test voice** to enable audio and play a built-in sample in the selected language. SwarHaq usually tries browser speech first and switches to the built-in voice if the browser has no matching voice or reports a playback failure. If Test voice works but normal replies stay silent, select **Voice options → Voice source → Built-in voice**. Playback status appears next to the controls. Check the tab mute setting and your device's audio output if completed playback is silent.
 
-For camera capture, say `open camera A104, bhejo`, grant browser permission, and wait for the preview. Say `take photo, bhejo`, then `save photo piece 04 condition stain, bhejo`. A file upload and the manual capture form are available. To share a receipt, say `receipt A104, bhejo`, review the preview, then say `prepare WhatsApp A104, bhejo`. Open WhatsApp, choose the recipient and send it yourself.
+Say `replay` or press **Replay** for the last general response. **Stop** interrupts playback and **Mute** turns it off. Use **Read details aloud** for private quantities, rates, dates or balances, or enable **Speak private details aloud in this session** in Voice options. Private details stay on the device. The built-in voice runs in the browser and needs no API key. The text remains visible.
+
+For camera capture, say `open camera A104`, grant browser permission, and wait for the preview. Say `take photo`, then `save photo piece 04 condition stain`. A file upload and the manual capture form are available. To share a receipt, say `receipt A104`, review the preview, then say `prepare WhatsApp A104`. Open WhatsApp, choose the recipient and send it yourself.
 
 No-key commands are documented in [docs/COMMANDS.md](docs/COMMANDS.md). An optional OpenAI-compatible provider may improve field extraction. Set secrets only in your local ignored `.env` after choosing a provider; never put real keys in Git or chat. The supported parser remains available without a key.
 
@@ -127,7 +129,7 @@ cd frontend
 npm ci
 npm run typecheck
 npm run build
-node --experimental-strip-types --test tests/speech-engine.test.mjs tests/voice-input.test.mjs
+node --experimental-strip-types --test tests/speech-engine.test.mjs tests/speech-fallback.test.mjs tests/voice-input.test.mjs
 ```
 
 The tests cover the no-key parser, Hindi and English guidance, private speech, actor scoping, missing fields, exact approval, duplicate requests, ledger arithmetic, private photo access, and discrepancy and pattern rules. In an isolated clean demo stack, run `python scripts/e2e_phase2.py` followed by either `python scripts/e2e_phase3.py` or `python scripts/e2e_phase4.py`. Each path uses the same fresh A104. Run `python scripts/e2e_phase4.py --verify` after restarting the evidence stack to check the stored photos and wages. Real Wispr Flow dictation, physical camera capture and audible Hindi guidance require supported devices. See [PROGRESS.md](PROGRESS.md) for recorded results.
@@ -143,7 +145,7 @@ LLM_BASE_URL=https://YOUR-PROVIDER-HOST/v1
 LLM_MODEL=YOUR-MODEL-NAME
 ```
 
-Obtain a key from that provider's own developer console; availability of a free tier depends on the provider. The adapter expects an HTTPS OpenAI-compatible Chat Completions endpoint with JSON output. Other APIs need an adapter before use. Restart the API with `docker compose up -d --force-recreate api`. Use `AI_MODE=disabled` to prevent provider calls even when a key is present. Failed or malformed responses fall back to supported deterministic commands, with a visible message. Only the submitted command text is sent for optional extraction; the ledger is not sent to the model.
+Obtain a key from the provider's developer console. The adapter expects an HTTPS OpenAI-compatible Chat Completions endpoint with JSON output. Restart the API with `docker compose up -d --force-recreate api`. Use `AI_MODE=disabled` to prevent provider calls. Optional extraction sends the submitted transcript and, when a clarification is pending, the field being asked for. Draft contents and ledger records stay in SwarHaq. If the provider cannot extract an answer, the agent keeps the draft and asks for the missing field.
 
 ## Stop, restart or reset
 

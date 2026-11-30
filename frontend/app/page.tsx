@@ -768,9 +768,9 @@ export default function Home() {
                 <section className="panel">
                   <h2>A workspace that speaks your language</h2>
                   <p>
-                    Start voice mode, then use your Wispr Flow shortcut when the
-                    panel says it is ready. End the command with “bhejo”.
-                    You can also type and press Send.
+                    Start a voice conversation and choose Hindi or English.
+                    If you enable auto-send, finish speaking in Wispr Flow to send
+                    the command. You can also type and press Send.
                   </p>
                   <p>
                     Choose English or Hindi in the voice controls. Turn voice on

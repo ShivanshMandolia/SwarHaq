@@ -1,6 +1,6 @@
 # Commands
 
-Select **Start voice mode** and wait for **Your turn**. Use the external Wispr Flow shortcut and finish a command with `bhejo` or `भेजो`. For example, dictate `show A104, bhejo`. The marker can also arrive in a separate insertion when the command is already in the field. Use **Send** for ordinary typing or as a fallback. Unmarked text stays in the command field.
+Select **Start voice conversation**, opt in to **Automatically send finished dictation** if desired, and choose English or Hindi. Wait for **Your turn**, then dictate `show A104` and finish dictation in Wispr Flow. A trusted single-line paste into the empty voice field sends after a short cancellation window while auto-send is on. Press Escape or edit the command to cancel. Use **Send** for ordinary typing or as a fallback. The optional `bhejo` / `भेजो` marker also works in voice mode.
 
 ## Worker commands without a key
 
@@ -31,7 +31,7 @@ A paused draft must be corrected and read back before `haan` can commit. For a m
 
 Supported item words: blouse, kurta, shirt, embroidery and their documented Hindi equivalents. Digits, Devanagari digits and a small number vocabulary (25/pachis/pachees/पच्चीस, 80/assi/अस्सी, 10/dus/दस, 100/sau/सौ, 19/nineteen/उन्नीस, 20/bees/बीस) are supported. This does not claim unrestricted Hindi language understanding.
 
-Dates: ISO `YYYY-MM-DD`, English weekdays, Friday/shukravar/शुक्रवार, Hindi weekdays, `today`/`आज`, `tomorrow`/`kal`/`कल`. Weekdays mean the nearest such day including today, in Asia/Kolkata. The exact ISO date appears in the readback. Named times like “next week” and ambiguous past dates require the form.
+Dates: try `ikkis June 2027`, `इक्कीस जून २०२७`, `June 21st, 2027`, or ISO `2027-06-21`. You can say the date by itself when asked for the deadline. Include the year for a named calendar date. Weekdays such as Friday/shukravar/शुक्रवार, `today`/`आज` and `tomorrow`/`kal`/`कल` still work in Asia/Kolkata. Weekdays mean the nearest such day including today.
 
 Rates accept at most two decimal rupee digits and become integer paise. Quantities must be positive whole pieces. Zero, negative and out-of-range values are rejected.
 

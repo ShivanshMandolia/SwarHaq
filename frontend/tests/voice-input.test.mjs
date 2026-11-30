@@ -32,6 +32,25 @@ test("the input-event fallback accepts only a committed native paste with the ma
   assert.equal(fromEdit("show S001", "", paste), null);
 });
 
+test("opt-in auto-send accepts a completed English, Hindi or separate confirmation turn without a marker", () => {
+  const { fromInsertion, fromPasteEdit } = wisprFlowDesktop;
+  const paste = { inputType: "insertFromPaste", isTrusted: true, isComposing: false };
+  assert.equal(fromInsertion("show S001", "", true, true), "show S001");
+  assert.equal(fromInsertion("मेरा हिसाब खोलो।", "", true, true), "मेरा हिसाब खोलो।");
+  assert.equal(fromInsertion("haan", "", true, true), "haan");
+  assert.equal(fromPasteEdit("show S001", "", paste, true), "show S001");
+  assert.equal(fromInsertion("show S001", "", true), null);
+});
+
+test("auto-send still excludes typing, synthetic and multiline input, and existing text", () => {
+  const { fromInsertion, fromPasteEdit } = wisprFlowDesktop;
+  assert.equal(fromInsertion("show S001", "", false, true), null);
+  assert.equal(fromInsertion("show S001\nhaan", "", true, true), null);
+  assert.equal(fromInsertion("show S001", "rate 80", true, true), null);
+  assert.equal(fromPasteEdit("show S001", "", { inputType: "insertText", isTrusted: true, isComposing: false }, true), null);
+  assert.equal(fromPasteEdit("show S001", "", { inputType: "insertFromPaste", isTrusted: true, isComposing: true }, true), null);
+});
+
 test("speech startup, completion and loss of a voice report distinct events", async () => {
   const events = [];
   let available = true;

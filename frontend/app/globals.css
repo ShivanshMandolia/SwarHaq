@@ -667,6 +667,7 @@ p {
 }
 .composer-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   color: var(--green);
@@ -676,10 +677,44 @@ p {
   font-size: 13px;
 }
 .composer-heading .voice-mode-toggle {
-  min-height: 36px;
-  padding: 4px 10px;
+  min-height: 53px;
+  padding: 10px 18px;
   margin-left: auto;
-  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 700;
+}
+.voice-language-start {
+  margin: 0 0 10px;
+  padding: 6px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.voice-language-start legend {
+  padding-inline: 5px;
+  font-weight: 700;
+}
+.voice-language-start label {
+  font-size: 13px;
+}
+.voice-language-start input {
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.voice-language-choices,
+.voice-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px 0;
+}
+.voice-language-choices .button {
+  min-height: 44px;
+  min-width: 104px;
+}
+.voice-pending {
+  color: var(--green);
+  font-size: 13px;
+  flex-wrap: wrap;
 }
 .composer .voice-turn {
   margin: 0 0 7px;
@@ -730,6 +765,16 @@ p {
 }
 .speech-settings {
   margin-top: 8px;
+}
+.voice-options {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.voice-options .speech-controls {
+  margin-top: 5px;
+}
+.voice-options input[type="checkbox"] {
+  vertical-align: middle;
 }
 .speech-controls {
   display: flex;
@@ -1175,6 +1220,11 @@ select {
   }
   .composer-heading > span {
     display: none;
+  }
+  .composer-heading .voice-mode-toggle {
+    width: 100%;
+    margin-inline: 0;
+    justify-content: center;
   }
   .composer textarea {
     font-size: 16px;

@@ -9,20 +9,33 @@ import {
   type PlaybackState,
   type SpeechProvider,
   type SpeechRate,
+  type VoiceSource,
 } from "./speech-engine";
 import { browserSpeechProvider } from "./browser-speech";
+import { builtInSpeechProvider } from "./built-in-speech";
+import { withSpeechFallback } from "./speech-fallback";
 
 const enabled: LocalizedText = {
   en: "Spoken guidance is on. Use the command field or choose a section in the menu.",
   hi: "बोलकर मार्गदर्शन चालू है। कमांड बॉक्स या मेन्यू से कोई हिस्सा चुनें।",
 };
 
-type Diagnostic = { id: number; language: Language; detail: boolean; state: PlaybackState };
+type Diagnostic = { id: number; language: Language; detail: boolean; state: PlaybackState; reason?: string };
+type Playback = { state: PlaybackState; source?: VoiceSource };
+
+function speechProvider() {
+  return withSpeechFallback(browserSpeechProvider(), builtInSpeechProvider());
+}
+
+const testMessage: Guidance = { text: {
+  en: "You can hear SwarHaq in English. I will speak the next reply in English.",
+  hi: "आप स्वर हक़ की आवाज़ हिंदी में सुन रहे हैं। अगला जवाब भी हिंदी में होगा।",
+} };
 
 export function useSpeechGuidance(
   actorId?: string,
   diagnosticsEnabled = false,
-  createProvider: () => SpeechProvider | null = browserSpeechProvider,
+  createProvider: () => SpeechProvider | null = speechProvider,
 ) {
   const [language, setLanguage] = useState<Language>("en");
   const [rate, setRate] = useState<SpeechRate>(1);
@@ -30,6 +43,9 @@ export function useSpeechGuidance(
   const [available, setAvailable] = useState({ en: false, hi: false });
   const [failure, setFailure] = useState<PlaybackFailure | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  const [preferBuiltIn, setPreferBuiltIn] = useState(false);
+  const [autoDetails, setAutoDetails] = useState(false);
+  const [playback, setPlayback] = useState<Playback | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const speechActive = useRef(false);
   const voiceTurnCue = useRef(false);
@@ -42,45 +58,55 @@ export function useSpeechGuidance(
   } | null>(null);
   const latest = useRef<Guidance | null>(null);
   const player = useRef<ReturnType<typeof createSpeechPlayer> | null>(null);
+  const providerRef = useRef<SpeechProvider | null>(null);
+  const providerFactory = useRef(createProvider);
   const interrupted = useRef(false);
   const settings = useRef({
     language: "en" as Language,
     rate: 1 as SpeechRate,
     muted: true,
+    preferBuiltIn: false,
+    autoDetails: false,
   });
 
-  const stop = useCallback(() => player.current?.stop(), []);
+  const stop = useCallback((reason: string) => player.current?.stop(reason), []);
 
   const clear = useCallback(() => {
-    stop();
+    stop("cleared session or screen");
     setFailure(null);
     latest.current = null;
     setMessage(null);
+    setPlayback(null);
   }, [stop]);
 
   useEffect(() => {
-    const provider = createProvider();
-    if (!provider) {
-      setAvailable({ en: false, hi: false });
-      return;
-    }
-    player.current = createSpeechPlayer(provider, setFailure, (active) => {
+    const provider = providerRef.current ?? providerFactory.current();
+    if (!provider) return;
+    providerRef.current = provider;
+    player.current ??= createSpeechPlayer(provider, setFailure, (active) => {
       speechActive.current = active;
       setSpeaking(active);
     });
-    const updateVoices = () =>
-      setAvailable({
+    const updateVoices = () => {
+      const voices = {
         en: provider.hasVoice("en", false),
         hi: provider.hasVoice("hi", false),
-      });
+      };
+      setAvailable((previous) => previous.en === voices.en && previous.hi === voices.hi ? previous : voices);
+    };
     const unsubscribe = provider.onAvailabilityChange(updateVoices);
+    const pageHide = (event: PageTransitionEvent) => {
+      stop("page hidden");
+      if (!event.persisted) provider.close?.();
+    };
+    window.addEventListener("pagehide", pageHide);
     updateVoices();
     return () => {
       unsubscribe();
-      stop();
-      player.current = null;
+      window.removeEventListener("pagehide", pageHide);
+      // Reattaching this UI effect must not stop a live utterance.
     };
-  }, [createProvider, stop]);
+  }, [stop]);
 
   useEffect(() => {
     clear();
@@ -89,27 +115,38 @@ export function useSpeechGuidance(
     const savedRate =
       actorId && localStorage.getItem(`swarhaq-speech-rate-${actorId}`);
     const preferred = savedLanguage === "hi" ? "hi" : "en";
+    const builtIn = Boolean(actorId && localStorage.getItem(`swarhaq-built-in-voice-${actorId}`) === "yes");
     const preferredRate =
       speechRates.find((option) => String(option) === savedRate) ?? 1;
     settings.current = {
       language: preferred,
       rate: preferredRate,
       muted: true,
+      preferBuiltIn: builtIn,
+      autoDetails: false,
     };
     setLanguage(preferred);
     setRate(preferredRate);
     setMuted(true);
+    setPreferBuiltIn(builtIn);
+    setAutoDetails(false);
     setDiagnostics([]);
     voiceTurnCue.current = false;
     interrupted.current = false;
   }, [actorId, clear]);
 
-  const play = useCallback((guidance: Guidance, privateDetails = false, suppressed = false) => {
-    const { language, rate, muted } = settings.current;
+  const play = useCallback((guidance: Guidance, privateDetails = false, suppressed = false, builtIn = false) => {
+    const { language, rate, muted, preferBuiltIn } = settings.current;
     const id = ++sequence.current;
-    function report(state: PlaybackState) {
+    function report(state: PlaybackState, source?: VoiceSource, reason?: string) {
+      if (sequence.current === id) {
+        setPlayback((previous) => ({
+          state,
+          source: state === "submitted" ? undefined : source ?? previous?.source,
+        }));
+      }
       if (!diagnosticsOn.current) return;
-      setDiagnostics((entries) => [...entries.slice(-59), { id, language, detail: privateDetails, state }]);
+      setDiagnostics((entries) => [...entries.slice(-59), { id, language, detail: privateDetails, state, reason }]);
     }
     report("submitted");
     if (muted) report("muted");
@@ -121,7 +158,7 @@ export function useSpeechGuidance(
       const playback = voiceTurnCue.current && source
         ? { ...guidance, [privateDetails ? "details" : "text"]: { ...source, [language]: source[language] + suffix } }
         : guidance;
-      void player.current.play(playback, language, rate, privateDetails, report);
+      void player.current.play(playback, language, rate, privateDetails, report, builtIn || preferBuiltIn);
     }
   }, []);
 
@@ -129,23 +166,31 @@ export function useSpeechGuidance(
     (guidance: Guidance, error = false) => {
       latest.current = guidance;
       setMessage({ guidance, error });
+      if (settings.current.autoDetails && guidance.details &&
+          providerRef.current?.hasVoice(settings.current.language, true)) {
+        play({ ...guidance, details: {
+          en: `${guidance.text.en} ${guidance.details.en}`,
+          hi: `${guidance.text.hi} ${guidance.details.hi}`,
+        } }, true, interrupted.current);
+        return;
+      }
       play(guidance, false, interrupted.current);
     },
     [play],
   );
 
-  function interrupt() {
+  function interrupt(reason = "Stop pressed") {
     interrupted.current = true;
-    stop();
+    stop(reason);
   }
 
   function allowNext() {
     interrupted.current = false;
-    stop();
+    stop("another action began");
   }
 
   function changeLanguage(value: Language) {
-    stop();
+    stop("language changed");
     setFailure(null);
     settings.current.language = value;
     setLanguage(value);
@@ -153,7 +198,7 @@ export function useSpeechGuidance(
   }
 
   function changeRate(value: SpeechRate) {
-    stop();
+    stop("speech speed changed");
     setFailure(null);
     settings.current.rate = value;
     setRate(value);
@@ -165,8 +210,9 @@ export function useSpeechGuidance(
     if (settings.current.muted === value && !prompt) return;
     settings.current.muted = value;
     setMuted(value);
-    if (value) stop();
+    if (value) stop("audio muted");
     else {
+      providerRef.current?.prepare?.();
       interrupted.current = false;
       if (prompt) announce(prompt);
       else play(latest.current ?? { text: enabled });
@@ -177,6 +223,29 @@ export function useSpeechGuidance(
     if (!latest.current) return false;
     play(latest.current);
     return true;
+  }
+
+  function testVoice() {
+    providerRef.current?.prepare?.();
+    interrupted.current = false;
+    settings.current.muted = false;
+    setMuted(false);
+    play(testMessage, false, false, true);
+  }
+
+  function changeSource(useBuiltIn: boolean) {
+    stop("voice source changed");
+    setFailure(null);
+    settings.current.preferBuiltIn = useBuiltIn;
+    setPreferBuiltIn(useBuiltIn);
+    if (actorId) localStorage.setItem(`swarhaq-built-in-voice-${actorId}`, useBuiltIn ? "yes" : "no");
+    if (!settings.current.muted) providerRef.current?.prepare?.();
+  }
+
+  function changeAutoDetails(value: boolean) {
+    settings.current.autoDetails = value;
+    setAutoDetails(value);
+    if (!value) stop("private readback turned off");
   }
 
   function readLatestDetails() {
@@ -191,6 +260,9 @@ export function useSpeechGuidance(
     muted,
     message,
     failure,
+    playback,
+    preferBuiltIn,
+    autoDetails,
     speaking,
     isActive: () => speechActive.current,
     setTurnCue: (enabled: boolean) => { voiceTurnCue.current = enabled; },
@@ -198,6 +270,9 @@ export function useSpeechGuidance(
     hasVoice: available[language],
     changeLanguage,
     changeRate,
+    changeSource,
+    changeAutoDetails,
+    testVoice,
     setVoiceMuted,
     toggleMute: () => setVoiceMuted(!settings.current.muted),
     interrupt,

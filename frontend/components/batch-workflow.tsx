@@ -12,9 +12,9 @@ import {
 import { Button } from "./ui/button";
 import { api, money, type Batch, type User } from "@/lib/api";
 import type { Draft, Fields, Workflow } from "@/lib/workflow";
-import type { LocalizedText } from "@/lib/guidance";
+import type { Language, LocalizedText } from "@/lib/guidance";
 import { SpeechControls } from "./speech-output";
-import { stripSpokenSend, wisprFlowDesktop } from "@/lib/voice-input";
+import { autoSendDelay, stripSpokenSend, wisprFlowDesktop } from "@/lib/voice-input";
 
 const fieldCorrections: Record<string, LocalizedText> = {
   batch_id: {
@@ -482,7 +482,13 @@ export function Composer({
 }) {
   const container = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const languageChoice = useRef<HTMLButtonElement>(null);
+  const autoSendTimer = useRef<number | null>(null);
   const [voiceMode, setVoiceMode] = useState(false);
+  const [choosingLanguage, setChoosingLanguage] = useState(false);
+  const [autoSend, setAutoSend] = useState(false);
+  const [pendingSend, setPendingSend] = useState(false);
   const { speech } = workflow;
   const hi = speech.language === "hi";
   const waiting = workflow.busy || workflow.clientBusy || !workflow.thread;
@@ -492,20 +498,61 @@ export function Composer({
     if (voiceMode && !locked) field.current?.focus({ preventScroll: true });
   }, [voiceMode, locked]);
 
+  useEffect(() => {
+    if (choosingLanguage) languageChoice.current?.focus({ preventScroll: true });
+  }, [choosingLanguage]);
+
+  useEffect(() => () => {
+    if (autoSendTimer.current !== null) window.clearTimeout(autoSendTimer.current);
+  }, []);
+
+  function cancelAutoSend() {
+    if (autoSendTimer.current === null) return;
+    window.clearTimeout(autoSendTimer.current);
+    autoSendTimer.current = null;
+    setPendingSend(false);
+  }
+
   function toggleVoiceMode() {
-    const enabled = !voiceMode;
-    setVoiceMode(enabled);
-    speech.setTurnCue(enabled);
-    speech.setVoiceMuted(!enabled, enabled ? { text: {
-      en: "Voice mode is on. When I finish speaking, use your Wispr Flow shortcut. End each command with bhejo.",
-      hi: "आवाज़ मोड चालू है। मेरे बोलने के बाद Wispr Flow शॉर्टकट इस्तेमाल करें। कमांड के अंत में भेजो कहें।",
-    } } : undefined);
-    if (enabled && !waiting) field.current?.focus({ preventScroll: true });
+    if (voiceMode) {
+      cancelAutoSend();
+      setVoiceMode(false);
+      setAutoSend(false);
+      speech.setTurnCue(false);
+      speech.setVoiceMuted(true);
+    } else {
+      setChoosingLanguage(!choosingLanguage);
+    }
+  }
+
+  function startVoice(language: Language) {
+    speech.changeLanguage(language);
+    setChoosingLanguage(false);
+    setVoiceMode(true);
+    speech.setTurnCue(true);
+    speech.setVoiceMuted(false, { text: autoSend ? {
+      en: "We’ll speak English. Use Wispr Flow after I finish. Your completed dictation will send automatically.",
+      hi: "हम हिंदी में बात करेंगे। मेरे बोलने के बाद Wispr Flow से बोलें। पूरी कमांड अपने आप भेजी जाएगी।",
+    } : {
+      en: "We’ll speak English. Use Wispr Flow after I finish. Press Send to submit the command.",
+      hi: "हम हिंदी में बात करेंगे। मेरे बोलने के बाद Wispr Flow से बोलें। कमांड के लिए भेजें दबाएं।",
+    } });
   }
 
   function submitTurn(turn: string) {
     workflow.setCommand(turn);
-    void workflow.send(turn);
+    if (!autoSend) {
+      void workflow.send(turn);
+      return;
+    }
+    setPendingSend(true);
+    autoSendTimer.current = window.setTimeout(() => {
+      autoSendTimer.current = null;
+      setPendingSend(false);
+      const target = field.current;
+      if (target && document.activeElement === target && target.value === turn && workflow.acceptsVoiceTurn())
+        void workflow.send(turn);
+    }, autoSendDelay);
   }
   useEffect(() => {
     const composer = container.current;
@@ -534,14 +581,46 @@ export function Composer({
         <strong lang={speech.language}>
           {hi ? "आवाज़ और लिखित कमांड" : "Voice and text commands"}
         </strong>
-        <Button type="button" variant={voiceMode ? "outline" : "default"} onClick={toggleVoiceMode}
-          aria-pressed={voiceMode} className="voice-mode-toggle" lang={speech.language}>
+        <Button ref={startButton} type="button" variant={voiceMode ? "outline" : "default"}
+          onClick={toggleVoiceMode} aria-expanded={choosingLanguage} aria-controls={choosingLanguage ? "voice-language-start" : undefined}
+          className="voice-mode-toggle" lang={speech.language}>
+          <AudioLines size={23} aria-hidden="true" />
           {voiceMode
-            ? (hi ? "आवाज़ मोड बंद करें" : "End voice mode")
-            : (hi ? "आवाज़ मोड चालू करें" : "Start voice mode")}
+            ? (hi ? "बातचीत खत्म करें" : "End voice conversation")
+            : (hi ? "आवाज़ में बातचीत शुरू करें" : "Start voice conversation")}
         </Button>
         <span>{aiStatus}</span>
       </div>
+      {choosingLanguage && (
+        <fieldset id="voice-language-start" className="voice-language-start"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setChoosingLanguage(false);
+              startButton.current?.focus();
+            }
+          }}>
+          <legend>English or Hindi? <span lang="hi">अंग्रेज़ी या हिंदी?</span></legend>
+          <label lang={speech.language}>
+            <input type="checkbox" checked={autoSend} onChange={(event) => setAutoSend(event.target.checked)}
+              aria-describedby="voice-auto-send-note" />
+            {hi ? " पूरी कमांड अपने आप भेजें" : " Automatically send finished dictation"}
+          </label>
+          <p id="voice-auto-send-note" lang={speech.language}>
+            {hi
+              ? "Wispr Flow तैयार कमांड पेस्ट करता है। अपने आप भेजना चालू हो तो केवल वही पेस्ट करें जो आप भेजना चाहते हैं।"
+              : "Wispr Flow inserts the transcript as a paste. With auto-send on, only paste what you mean to send."}
+          </p>
+          <div className="voice-language-choices">
+            <Button ref={hi ? undefined : languageChoice} type="button" lang="en" onClick={() => startVoice("en")}>
+              English
+            </Button>
+            <Button ref={hi ? languageChoice : undefined} type="button" lang="hi" onClick={() => startVoice("hi")}>
+              हिन्दी
+            </Button>
+          </div>
+        </fieldset>
+      )}
       {voiceMode && (
         <p className="voice-turn" role="status" lang={speech.language}>
           {waiting
@@ -554,6 +633,7 @@ export function Composer({
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          cancelAutoSend();
           if (!waiting && !locked)
             void workflow.send(voiceMode ? stripSpokenSend(workflow.command) : workflow.command);
         }}
@@ -581,31 +661,41 @@ export function Composer({
                   : "Try: show A104, or mera hisaab dikhao…"
             }
             value={workflow.command}
+            onBlur={cancelAutoSend}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && autoSendTimer.current !== null) {
+                event.preventDefault();
+                cancelAutoSend();
+              }
+            }}
             onPaste={(event) => {
               if (!voiceMode) return;
-              if (!workflow.acceptsVoiceTurn()) {
+              if (autoSendTimer.current !== null || !workflow.acceptsVoiceTurn()) {
                 event.preventDefault();
                 return;
               }
               const turn = wisprFlowDesktop.fromInsertion(
                 event.clipboardData.getData("text/plain"), event.currentTarget.value, event.nativeEvent.isTrusted,
+                autoSend,
               );
               if (!turn || turn.length > 2000) return;
               event.preventDefault();
               submitTurn(turn);
             }}
             onChange={(e) => {
-              if (voiceMode) {
+              if (autoSendTimer.current !== null) {
+                cancelAutoSend();
+              } else if (voiceMode) {
                 if (!workflow.acceptsVoiceTurn()) return;
                 const turn = wisprFlowDesktop.fromPasteEdit(
                   e.target.value, workflow.command, e.nativeEvent as InputEvent,
+                  autoSend,
                 );
                 if (turn && turn.length <= 2000) {
                   submitTurn(turn);
                   return;
                 }
               }
-              if (!voiceMode) speech.interrupt();
               workflow.setCommand(e.target.value);
             }}
           />
@@ -626,10 +716,20 @@ export function Composer({
           </Button>
         </div>
       </form>
+      {pendingSend && (
+        <div className="voice-pending">
+          <span role="status">{hi ? "कमांड भेजने वाली है…" : "Sending dictation shortly…"}</span>
+          <Button type="button" variant="outline" onClick={cancelAutoSend}
+            onPointerDown={(event) => event.preventDefault()}>
+            {hi ? "अपने आप भेजना रोकें" : "Cancel auto-send"}
+          </Button>
+        </div>
+      )}
       <p id="voice-command-help" lang={speech.language}>
         {voiceMode
-          ? (hi ? "कमांड के अंत में “भेजो” कहें। पुष्टि अलग से बोलें, जैसे “हाँ, भेजो”।"
-                : "End the command with “bhejo”. Confirm in a separate turn, for example “haan, bhejo”.")
+          ? autoSend
+            ? (hi ? "Wispr Flow में बोलना खत्म करें। पुष्टि अलग से बोलें।" : "Finish dictation in Wispr Flow. Confirm in a separate turn.")
+            : (hi ? "Wispr Flow से बोलें और भेजें दबाएं। पुष्टि अलग से दें।" : "Dictate with Wispr Flow, then press Send. Confirm in a separate turn.")
           : (hi ? "Wispr Flow से बोलें या टाइप करें। पूरा लिखा हुआ जाँचें, फिर भेजें दबाएं।"
                 : "Dictate with Wispr Flow or type. Review the complete text, then press Send.")}
       </p>
@@ -641,6 +741,7 @@ export function Composer({
             {speech.diagnostics.slice().reverse().map((entry, index) => (
               <li key={`${entry.id}-${index}`}>
                 #{entry.id} · {entry.language} · {entry.detail ? "details" : "guidance"} · {entry.state}
+                {entry.reason && ` · ${entry.reason}`}
               </li>
             ))}
           </ol>

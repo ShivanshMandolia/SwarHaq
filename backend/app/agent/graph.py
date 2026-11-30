@@ -60,11 +60,28 @@ def interpret(state):
     missing = (
         batches.draft_view(state["runtime"]["db"], active)["missing"] if active else []
     )
-    parsed = parse(turn.text, missing[0] if missing else None)
+    awaiting = missing[0] if missing else None
+    parsed = parse(turn.text, awaiting)
     # Approval is lexical and explicit; model output can propose fields only.
     extra, unavailable = (None, False)
-    if parsed["intent"] in ["unknown", "issue"]:
-        extra, unavailable = extract(turn.text)
+    if parsed["intent"] in ["unknown", "issue"] and awaiting not in parsed["fields"]:
+        if awaiting and not parsed["fields"]:
+            extra, unavailable = extract(turn.text, awaiting=awaiting)
+            if extra:
+                extra = {
+                    "fields": {
+                        key: value
+                        for key, value in extra["fields"].items()
+                        if key == awaiting
+                    },
+                    "contractor_name": (
+                        extra.get("contractor_name")
+                        if awaiting == "contractor_id"
+                        else None
+                    ),
+                }
+        else:
+            extra, unavailable = extract(turn.text)
     fields = {**(extra["fields"] if extra else {}), **parsed["fields"]}
     intent = parsed["intent"]
     if fields and intent == "unknown":
@@ -309,6 +326,11 @@ def client_turn(state):
 
 def respond(state):
     result = dict(state.get("result") or {})
+    active = state.get("active")
+    if not result and active and state["intent"] == "unknown":
+        draft = batches.draft_view(state["runtime"]["db"], active)
+        if draft["missing"]:
+            result = batches.draft_response(draft)
     if not result:
         guidance = guide(
             state["parsed"].get(
@@ -320,8 +342,8 @@ def respond(state):
             ),
         )
         result = {"response_text": guidance["text"]["en"], "guidance": guidance}
-    if state.get("active") and "draft" not in result:
-        result["draft"] = batches.draft_view(state["runtime"]["db"], state["active"])
+    if active and "draft" not in result:
+        result["draft"] = batches.draft_view(state["runtime"]["db"], active)
     result["interpretation"] = (
         "AI unavailable; supported parser used"
         if state.get("ai_unavailable")

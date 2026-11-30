@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from .date_input import CalendarDateError, calendar_date, date_without_year
+
 NUMBERS = {
     "twenty five": "25",
     "twenty-five": "25",
@@ -211,18 +213,43 @@ def parse(text, missing=None, today=None):
                 "error_hi": "दर में दशमलव के बाद अधिक से अधिक दो अंक दें।",
             }
         fields["rate_paise"] = int(r)
-    iso = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
-    if iso:
-        fields["due_date"] = iso[1]
-    elif re.search(r"\b(tomorrow|kal)\b|कल", text):
+    notes = re.search(r"(?:material notes?|notes?|सामग्री)\s*:\s*(.+)", original, re.I)
+    date_text = original[: notes.start()] if notes else original
+    normalized_date_text = normalize(date_text) if notes else text
+    try:
+        deadline = calendar_date(date_text)
+    except CalendarDateError:
+        return {
+            "intent": "invalid",
+            "fields": {},
+            "error": "Which date is the deadline? Give one date with its day, month and year.",
+            "error_hi": "काम किस तारीख तक देना है? दिन, महीना और साल के साथ एक तारीख बताएं।",
+        }
+    except ValueError:
+        return {
+            "intent": "invalid",
+            "fields": {},
+            "error": "That date doesn't exist. Please check the day and month, then say the full date again.",
+            "error_hi": "यह तारीख कैलेंडर में नहीं है। दिन और महीना जाँचकर पूरी तारीख फिर से बताएं।",
+        }
+    if deadline:
+        fields["due_date"] = deadline.isoformat()
+    elif missing == "due_date" and date_without_year(date_text):
+        return {
+            "intent": "invalid",
+            "fields": {},
+            "error": "I heard the day and month. Please repeat the full date with the year, for example 21 June 2027.",
+            "error_hi": "दिन और महीना समझ आया। साल के साथ पूरी तारीख फिर से कहें, जैसे इक्कीस जून 2027।",
+        }
+    elif re.search(r"\b(tomorrow|kal)\b|कल", normalized_date_text):
         fields["due_date"] = str(today + timedelta(days=1))
-    elif re.search(r"\btoday\b|आज", text):
+    elif re.search(r"\btoday\b|आज", normalized_date_text):
         fields["due_date"] = str(today)
     else:
         for name, weekday in DAYS.items():
-            if re.search(r"(?<!\w)" + name + r"(?!\w)", text):
+            if re.search(r"(?<!\w)" + name + r"(?!\w)", normalized_date_text):
                 offset = (weekday - today.weekday()) % 7
-                if "next " + name in text and offset == 0:
+                if "next " + name in normalized_date_text and offset == 0:
                     offset = 7
                 fields["due_date"] = str(today + timedelta(days=offset))
                 break
@@ -230,7 +257,6 @@ def parse(text, missing=None, today=None):
         fields["visibility"] = "private"
     elif re.search(r"\b(share|shared)\b|साझा", text):
         fields["visibility"] = "shared"
-    notes = re.search(r"(?:material notes?|notes?|सामग्री)\s*:\s*(.+)", original, re.I)
     if notes:
         fields["material_notes"] = notes[1].strip()
     # A bare answer is allowed only against the current missing numeric field.

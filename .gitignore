@@ -16,3 +16,4 @@ test-results/
 tmp/
 *.log
 *.tsbuildinfo
+frontend/public/speech-assets/

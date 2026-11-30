@@ -1,5 +1,7 @@
+import json
 from importlib import import_module
 from uuid import uuid4
+import httpx
 from fastapi.testclient import TestClient
 from app.auth import hash_password
 from app.main import app
@@ -77,6 +79,66 @@ def test_malformed_llm_fields_are_rejected(monkeypatch):
 
     monkeypatch.setattr(llm.httpx, "Client", Client)
     assert llm.extract("some text") == (None, True)
+
+
+def test_reply_model_receives_question_context_without_draft_data(monkeypatch):
+    monkeypatch.setenv("AI_MODE", "auto")
+    monkeypatch.setenv("LLM_API_KEY", "fictional-unit-test-key")
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def post(self, url, **kwargs):
+            messages = kwargs["json"]["messages"]
+            assert "patient support" in messages[0]["content"]
+            assert json.loads(messages[1]["content"]) == {
+                "transcript": "The 21st day of June in 2027",
+                "awaiting_field": "due_date",
+            }
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", url),
+                json={
+                    "choices": [
+                        {"message": {"content": '{"fields":{"due_date":"2027-06-21"}}'}}
+                    ],
+                },
+            )
+
+    monkeypatch.setattr(llm.httpx, "Client", Client)
+    assert llm.extract("The 21st day of June in 2027", awaiting="due_date") == (
+        {"fields": {"due_date": "2027-06-21"}, "contractor_name": None},
+        False,
+    )
+
+
+def test_contextual_model_answer_only_updates_the_missing_field(clients, monkeypatch):
+    worker, _, _, _ = clients
+    draft = turn(worker, "Aslam 25 blouse rate 80 rupees").json()["draft"]
+    graph_module = import_module("app.agent.graph")
+
+    def mock_extract(text, *, awaiting):
+        assert awaiting == "due_date"
+        return {
+            "fields": {"due_date": "2027-06-21", "rate_paise": 9999},
+            "contractor_name": "Other",
+        }, False
+
+    monkeypatch.setattr(graph_module, "extract", mock_extract)
+    response = turn(worker, "The 21st day of June in 2027", draft)
+    assert response.status_code == 200, response.text
+    updated = response.json()["draft"]
+    assert updated["fields"]["due_date"] == "2027-06-21"
+    assert updated["fields"]["rate_paise"] == 8000
+    assert updated["fields"]["contractor_id"] == draft["fields"]["contractor_id"]
+    assert worker.get("/batches/A104").status_code == 404
 
 
 def test_other_contractor_and_worker_cannot_read_or_approve(clients):

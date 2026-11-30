@@ -49,7 +49,8 @@ export function createBrowserSpeechProvider(
       utterance.rate = rate;
 
       await new Promise<void>((resolve, reject) => {
-        let timeout = setTimeout(onTimeout, 8000);
+        let started = false;
+        let timeout = setTimeout(onTimeout, 2200);
         function onTimeout() {
           cleanup();
           synth.cancel();
@@ -63,9 +64,10 @@ export function createBrowserSpeechProvider(
           utterance.onerror = null;
         }
         utterance.onstart = () => {
+          started = true;
           clearTimeout(timeout);
           timeout = setTimeout(onTimeout, Math.max(15000, text.length * 180 / rate));
-          onStart?.();
+          onStart?.("browser");
         };
         function onAbort() {
           cleanup();
@@ -74,11 +76,14 @@ export function createBrowserSpeechProvider(
         }
         utterance.onend = () => {
           cleanup();
-          resolve();
+          if (started) resolve();
+          else reject(new Error("Browser speech ended before starting"));
         };
-        utterance.onerror = () => {
+        utterance.onerror = (event) => {
           cleanup();
-          reject(new Error("Speech playback failed"));
+          reject(event?.error === "not-allowed"
+            ? new DOMException("Speech playback needs a user gesture", "NotAllowedError")
+            : new Error("Speech playback failed"));
         };
         signal.addEventListener("abort", onAbort, { once: true });
         try {

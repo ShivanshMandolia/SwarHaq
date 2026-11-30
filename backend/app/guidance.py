@@ -32,8 +32,8 @@ QUESTIONS = {
         "एक पीस की दर क्या है? रकम रुपये में बताएं।",
     ),
     "due_date": guide(
-        "When is the work due? Say a weekday or enter the date in the form.",
-        "काम कब देना है? सप्ताह का दिन बताएं या फ़ॉर्म में तारीख डालें।",
+        "When is the work due? You can say the full date, for example 21 June 2027.",
+        "काम कब देना है? पूरी तारीख बताएं, जैसे इक्कीस जून 2027।",
     ),
 }
 
@@ -180,8 +180,8 @@ NAVIGATION = {
     },
 }
 HELP = guide(
-    "Start voice mode, use your Wispr Flow shortcut, and end each command with bhejo. You can also type and press Send.",
-    "आवाज़ मोड चालू करें, Wispr Flow शॉर्टकट से बोलें और हर कमांड के अंत में भेजो कहें। टाइप करके भेज भी सकते हैं।",
+    "Start a voice conversation and choose English or Hindi. With auto-send on, finish dictation in Wispr Flow to submit. You can also type and press Send.",
+    "आवाज़ में बातचीत शुरू करें और अंग्रेज़ी या हिंदी चुनें। अपने आप भेजना चालू हो, तो Wispr Flow में बोलना खत्म करें। आप टाइप करके भेजें भी दबा सकते हैं।",
 )
 
 
