@@ -3,6 +3,7 @@ import re
 from .. import domain, evidence, evidence_analysis
 from ..batch_review import response
 from ..guidance import GuidanceError, guide
+from .intent import Proposal
 
 
 PREFIXES = {
@@ -22,6 +23,20 @@ def parse_command(text):
         match = re.match(rf"^(?:{pattern})(?=\s|$)", text, re.I)
         if match:
             return {"action": action, "arguments": text[match.end() :].strip()}
+    return None
+
+
+def contextual_command(text):
+    bare = " ".join(text.casefold().strip(" .!?।").split())
+    named = re.fullmatch(r"(?:yeh?|इन|ये)\s+(?:dono|दोनों)\s+(?:photos?|फ़ोटो|फोटो)\s+(.+?)\s+(?:ko|को)\s+(?:bhi\s+)?(?:dikha (?:do|dijiye)|share (?:karo|kar do)|दिखा दो)", bare)
+    if named and len(named[1]) <= 100:
+        name = re.sub(r"\s+(?:bhai(?:ya)?|भाई)$", "", named[1])
+        return Proposal(tool="evidence_share_group", contractor=name, detected_language="hi")
+    both = re.fullmatch(r"share both photos(?:\s+(?:batch\s+)?([a-z][a-z0-9-]{1,31}))?", bare)
+    if both:
+        return Proposal(tool="evidence_share_group", batch_ref=both[1].upper() if both[1] else None)
+    if re.fullmatch(r"(?:which photos (?:did i save|have i saved|i saved)|maine (?:kaun si|kin kin kapdon ki(?: kharab hone ki)?) photos? (?:save ki|rakhi thi))", bare):
+        return Proposal(tool="evidence_lookup", detected_language="hi" if bare.startswith("maine") else "en")
     return None
 
 
@@ -65,13 +80,8 @@ def handle(db, actor, context, command):
     if action == "lookup":
         if selector:
             photo = choose_evidence(db, actor, batch, selector)
-            return response(
-                evidence.LOOKUP,
-                batch=row,
-                panel="evidence",
-                evidence=evidence.view(photo),
-            )
-        return response(evidence.LOOKUP, batch=row, panel="evidence")
+            return evidence.lookup(db, batch, [photo], photo=photo)
+        return evidence.lookup(db, batch, evidence.visible(db, actor, batch))
     if action == "discrepancies":
         data = evidence_analysis.data(db, actor, batch.id)
         return response(

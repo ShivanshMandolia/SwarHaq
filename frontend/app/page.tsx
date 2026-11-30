@@ -17,6 +17,9 @@ import {
   PackageCheck,
   RefreshCw,
   Scissors,
+  House,
+  ClipboardCheck,
+  ArrowUpRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,11 +27,14 @@ import {
   DraftReview,
   BatchActions,
   Composer,
+  WorkHistory,
 } from "@/components/batch-workflow";
 import { useWorkflow } from "@/lib/workflow";
 import { SpeechMessage } from "@/components/speech-output";
 import { SettlementPanel } from "@/components/settlement-panel";
 import { EvidencePanel, conditions } from "@/components/evidence-panel";
+import { WorkspaceInbox } from "@/components/dashboard-home";
+import { VoiceOrb } from "@/components/voice-orb";
 import {
   api,
   money,
@@ -43,7 +49,7 @@ export default function Home() {
     [ready, setReady] = useState(false),
     [data, setData] = useState<Dashboard | null>(null),
     [caps, setCaps] = useState<Capabilities | null>(null);
-  const [tab, setTab] = useState("work"),
+  const [tab, setTab] = useState("home"),
     [selected, setSelected] = useState<Batch | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -61,19 +67,21 @@ export default function Home() {
       setPanel(nextPanel || "settlement");
       setFocusPhoto(evidenceId || "");
       setEvidenceRevision((current) => current + 1);
-      setTab("work");
+      setTab((current) => current === "home" ? "work" : current);
       setShowNew(false);
     },
     showSection,
     caps?.voice_diagnostics === true,
     selected?.id,
     focusPhoto || undefined,
+    tab,
+    panel,
   );
 
   useEffect(() => {
     const action = workflow.clientAction?.action.type;
     if (!workflow.busy && (!selected || panel !== "capture") &&
-        (action === "camera_capture" || action === "camera_close" || action === "photo_save")) {
+        (action === "camera_close" || action === "photo_save")) {
       workflow.speech.announce({ text: {
         en: "Start with open camera and the batch ID. You can also open the evidence form.",
         hi: "पहले कैमरा खोलो और बैच नंबर कहें। आप साक्ष्य फ़ॉर्म भी खोल सकते हैं।",
@@ -86,7 +94,7 @@ export default function Home() {
       if (showNew) setShowNew(false);
       else if (selected && panel !== "settlement") setPanel("settlement");
       else if (selected) setSelected(null);
-      else setTab("work");
+      else setTab("home");
       return;
     }
     if (section === "new") {
@@ -100,6 +108,14 @@ export default function Home() {
     setTab(section);
     setSelected(null);
     setShowNew(false);
+    requestAnimationFrame(() => document.getElementById("main")?.focus());
+  }
+  function openBatch(batch: Batch, nextPanel = "settlement") {
+    setSelected(batch);
+    setPanel(nextPanel);
+    setFocusPhoto("");
+    setShowNew(false);
+    void workflow.guideScreen("batch");
     requestAnimationFrame(() => document.getElementById("main")?.focus());
   }
   async function refresh() {
@@ -153,13 +169,14 @@ export default function Home() {
     setUser(null);
     setData(null);
     setSelected(null);
-    setTab("work");
+    setTab("home");
     setShowNew(false);
     setError("");
   }
   const worker = user?.role === "worker";
   const nav = worker
     ? [
+        { id: "home", label: "Home", hi: "मुख्य पेज", icon: House },
         {
           id: "work",
           label: "My Work",
@@ -176,21 +193,16 @@ export default function Home() {
         { id: "help", label: "Help & Review", hi: "मदद", icon: CircleHelp },
       ]
     : [
+        { id: "home", label: "Home", hi: "मुख्य पेज", icon: House },
+        { id: "workers", label: "Workers", hi: "कारीगर", icon: Users },
         {
           id: "work",
           label: "Issued Work",
           hi: "दिया हुआ काम",
           icon: BriefcaseBusiness,
         },
-        {
-          id: "pending",
-          label: "Acknowledgements",
-          hi: "पुष्टि बाकी",
-          icon: PackageCheck,
-        },
-        { id: "workers", label: "Workers", hi: "कारीगर", icon: Users },
+        { id: "returns", label: "Returns", hi: "वापसी", icon: ClipboardCheck },
         { id: "money", label: "Payments", hi: "हिसाब", icon: Wallet },
-        { id: "help", label: "Help & Review", hi: "मदद", icon: CircleHelp },
       ];
   if (!ready)
     return (
@@ -205,26 +217,20 @@ export default function Home() {
         <section className="login-story">
           <Brand />
           <div className="story-body">
-            <span className="eyebrow">HAR KAAM KA HISAAB</span>
             <h1>
-              Your work.
+              Work smarter.
               <br />
-              Your record.
-              <br />
-              <em>Your voice.</em>
+              <em>Speak freely.</em>
             </h1>
             <p>
-              A little more clarity for every piece you make. Keep your work,
-              agreed rates and shared records together.
+              Use your voice to record work, track wages and review shared terms.
             </p>
             <div className="story-promise">
               <ShieldCheck />
               Your records stay in your hands.
             </div>
           </div>
-          <span className="story-foot">
-            Built for the people behind every stitch.
-          </span>
+          <VoiceOrb />
         </section>
         <section className="login-panel">
           <div className="login-form">
@@ -237,6 +243,8 @@ export default function Home() {
               {["worker", "contractor"].map((role) => (
                 <button
                   key={role}
+                  type="button"
+                  aria-pressed={email.startsWith(role)}
                   className={
                     email.startsWith(role)
                       ? "account-choice active"
@@ -255,11 +263,6 @@ export default function Home() {
                   <strong>
                     {role === "worker" ? "I’m a worker" : "I’m a contractor"}
                   </strong>
-                  <small>
-                    {role === "worker"
-                      ? "Shabana’s workspace"
-                      : "Aslam’s workspace"}
-                  </small>
                 </button>
               ))}
             </div>
@@ -302,6 +305,23 @@ export default function Home() {
       </main>
     );
   const t = data?.totals || {};
+  const hi = workflow.speech.language === "hi";
+  const tr = (en: string, hindi: string) => hi ? hindi : en;
+  const currentSection = nav.find((item) => item.id === tab);
+  const onHome = tab === "home" && !selected && !showNew;
+  const active = (data?.batches ?? []).filter((b) => !b.return_confirmed && b.acknowledgement !== "declined");
+  const wageLabel = worker ? tr("Outstanding wages", "बकाया मज़दूरी") : tr("Wages owed", "देने वाली मज़दूरी");
+  const paymentLabel = worker ? tr("Payments received", "मिला हुआ भुगतान") : tr("Confirmed payments", "पुष्टि हुए भुगतान");
+  const value = (paise: number | undefined) => data ? money(paise ?? 0) : "—";
+  function openMoney() {
+    showSection("money");
+    void workflow.guideScreen("money");
+  }
+  const listedBatches = (data?.batches ?? []).filter((b) => {
+    if (tab === "pending") return b.acknowledgement === "pending";
+    if (tab === "returns") return b.return_confirmed || b.settlement_pending === "return" || (b.acknowledgement === "acknowledged" && !b.is_demo);
+    return true;
+  }).slice(0, tab === "home" ? 5 : undefined);
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main">
@@ -325,8 +345,7 @@ export default function Home() {
             >
               <n.icon size={21} />
               <span>
-                {n.label}
-                <small lang="hi">{n.hi}</small>
+                {hi ? n.hi : n.label}
               </span>
               {n.id === "pending" && !!data?.pending_count && (
                 <span className="nav-count">{data.pending_count}</span>
@@ -358,13 +377,13 @@ export default function Home() {
           </div>
         </div>
       </aside>
-      <div className="workspace">
+      <div className={onHome ? "workspace workspace-home" : "workspace"}>
         <header className="topbar">
           <span className="mobile-brand">
             SwarHaq <AudioLines size={20} />
           </span>
           <span className="breadcrumb">
-            My workspace <span>/</span> {nav.find((n) => n.id === tab)?.label}
+            {tr("Workspace", "कार्यक्षेत्र")} <span>/</span> {hi ? currentSection?.hi : currentSection?.label}
           </span>
           <span className="demo-indicator">Fictional demo data</span>
           <button
@@ -376,25 +395,17 @@ export default function Home() {
           </button>
         </header>
         <main id="main" className="main-content" tabIndex={-1}>
-          <div className="page-heading">
+          <div className={onHome ? "page-heading home-heading" : "page-heading"}>
             <div>
-              <span className="eyebrow">
-                {worker ? "A LITTLE CLARITY, EVERY DAY" : "A CLEARER HANDOVER"}
-              </span>
+              {onHome && <p className="home-greeting">{tr("Welcome", "नमस्ते")}, {user.name}</p>}
               <h1>
                 {selected
                   ? `Batch ${selected.id}`
-                  : tab === "work"
-                    ? `${worker ? "Namaste, Shabana" : "Hello, Aslam"}.`
-                    : nav.find((n) => n.id === tab)?.label}
+                  : onHome
+                    ? tr("Work smarter. Speak freely.", "काम का हिसाब रखें। खुलकर बोलें।")
+                    : (hi ? currentSection?.hi : currentSection?.label)
+                      || (tab === "pending" ? tr("Acknowledgements", "पुष्टि") : tr("Help", "मदद"))}
               </h1>
-              <p className="muted">
-                {selected
-                  ? "Your work terms, all in one place."
-                  : worker
-                    ? "Your hard work deserves a clear record."
-                    : "Keep shared work and acknowledgements in view."}
-              </p>
             </div>
             <Button
               variant="outline"
@@ -404,7 +415,7 @@ export default function Home() {
               }}
             >
               <RefreshCw size={16} />
-              Refresh
+              {tr("Refresh", "रीफ़्रेश")}
             </Button>
           </div>
           {error && (
@@ -412,6 +423,25 @@ export default function Home() {
               {error}
             </p>
           )}
+          <div className={onHome ? "home-top" : undefined}>
+            <Composer
+              workflow={workflow}
+              role={user.role}
+              aiStatus={workflow.aiStatus || caps?.ai_status || "missing_key"}
+              diagnosticsEnabled={caps?.voice_diagnostics === true}
+              featured={onHome}
+            />
+            {onHome && <div className="home-stats">
+              <Stat label={wageLabel} value={value(t.balance_paise)} icon={Wallet} highlight
+                note={tr("Confirmed and unpaid", "पक्की, अभी बाकी")} onOpen={openMoney} />
+              <Stat label={paymentLabel} value={value(t.received_paise)} icon={Check}
+                note={tr("Confirmed receipts", "पुष्टि हुई रसीदें")} onOpen={openMoney} />
+              <div className="home-stat-pair">
+                <Stat label={tr("Confirmed payable", "पक्की मज़दूरी")} value={value(t.payable_paise)} icon={Wallet} />
+                <Stat label={tr("Active work", "चल रहा काम")} value={data ? String(active.length) : "—"} icon={BriefcaseBusiness} />
+              </div>
+            </div>}
+          </div>
           <SpeechMessage
             speech={workflow.speech}
             detailsInDraft={
@@ -423,14 +453,27 @@ export default function Home() {
                 workflow.speech.message?.guidance.details?.en
             }
           />
+          {workflow.tourActive && (
+            <div className="action-row" aria-label={workflow.speech.language === "hi" ? "वेबसाइट की सैर" : "Guided tour"}>
+              <Button type="button" disabled={workflow.busy} onClick={() => void workflow.continueTour("next")}>
+                {workflow.speech.language === "hi" ? "आगे" : "Next section"}
+              </Button>
+              <Button type="button" variant="outline" disabled={workflow.busy} onClick={() => void workflow.continueTour("stop")}>
+                {workflow.speech.language === "hi" ? "सैर रोकें" : "End tour"}
+              </Button>
+            </div>
+          )}
           {workflow.review && (
             <section
-              className="panel"
+              className="panel frosted-review"
               lang={workflow.speech.language}
               aria-labelledby="saved-batch-review"
             >
               <h2 id="saved-batch-review">
-                {workflow.speech.language === "hi"
+                {workflow.review.photos ? (workflow.speech.language === "hi" ? "साझा करने से पहले फ़ोटो जाँचें" : "Review photos to share") :
+                 workflow.review.return_fields ? (workflow.speech.language === "hi" ? "वापसी प्रस्ताव की समीक्षा" : "Review return proposal") :
+                 workflow.review.settlement_kind === "payment" ? tr("Review payment", "भुगतान जाँचें") :
+                 workflow.speech.language === "hi"
                   ? "बैच की समीक्षा बाकी है"
                   : "Batch review awaiting confirmation"}
               </h2>
@@ -444,15 +487,41 @@ export default function Home() {
               {workflow.review.findings?.map((item) => (
                 <p key={item.label}>{item.label} · {item.outcome} · {conditions[item.condition as keyof typeof conditions]}</p>
               ))}
+              {workflow.review.photos && workflow.review.batch_id && (
+                <div className="detail-grid">
+                  {workflow.review.photos.map((photo) => (
+                    <figure key={photo.id}>
+                      <img className="evidence-image" src={`/api/batches/${workflow.review!.batch_id}/evidence/${photo.id}/photo`}
+                        alt={photo.label ?? "Unlabelled evidence photo"} />
+                      <figcaption>{photo.label || (workflow.speech.language === "hi" ? "बिना लेबल की फ़ोटो" : "Unlabelled photo")} · {conditions[photo.condition]}</figcaption>
+                      {photo.notes && <p>{photo.notes}</p>}
+                    </figure>
+                  ))}
+                </div>
+              )}
               <div className="action-row">
                 <Button
                   disabled={workflow.busy || !workflow.review.guidance.details}
                   onClick={() => workflow.send("haan", "decision")}
                 >
-                  {workflow.speech.language === "hi"
+                  {workflow.review.photos ? (workflow.speech.language === "hi" ? "सभी चुनी हुई फ़ोटो साझा करें" : "Share selected photos") :
+                   workflow.review.return_fields ? (workflow.speech.language === "hi" ? "कामगार को वापसी प्रस्ताव भेजें" : "Send return proposal") :
+                   workflow.review.payment_fields ? tr("Send payment declaration", "भुगतान की जानकारी भेजें") :
+                   workflow.review.settlement_kind === "payment" ? tr("Yes, I received it", "हाँ, भुगतान मिला") :
+                   workflow.speech.language === "hi"
                     ? "हाँ, पुष्टि करें"
                     : "Yes, confirm review"}
                 </Button>
+                {!workflow.review.photos && <Button
+                  variant="outline"
+                  disabled={workflow.busy}
+                  onClick={() => {
+                    const formField = document.querySelector<HTMLElement>(".detail form input:not([type=hidden]), .detail form select, .detail form textarea");
+                    (formField ?? document.getElementById("command"))?.focus();
+                  }}
+                >
+                  {workflow.speech.language === "hi" ? "बदलाव करें" : "Edit"}
+                </Button>}
                 <Button
                   variant="outline"
                   disabled={workflow.busy}
@@ -488,6 +557,20 @@ export default function Home() {
               {workflow.refreshNotice}
             </p>
           )}
+          {tab === "work" && !selected && !showNew && <WorkHistory workflow={workflow} role={user.role} />}
+          {workflow.history && (
+            <section className="panel" aria-labelledby="agent-history">
+              <h2 id="agent-history">{workflow.speech.language === "hi" ? "खाते से मिले बैच" : "Matching batches"}</h2>
+              {[...new Set(workflow.history.flatMap((report) => report.batch_ids))].map((id) => (
+                <Button type="button" key={id} variant="outline" onClick={() =>
+                  void workflow.runBatchAction({ tool: "timeline", batch_ref: id })
+                }>{id}</Button>
+              ))}
+              {!workflow.history.some((report) => report.batch_count) && (
+                <p>{workflow.speech.language === "hi" ? "कोई बैच नहीं मिला।" : "No matching batches."}</p>
+              )}
+            </section>
+          )}
           {showNew && worker && (
             <NewBatch workflow={workflow} onClose={() => setShowNew(false)} />
           )}
@@ -503,7 +586,7 @@ export default function Home() {
                   void workflow.guideScreen(tab);
                 }}
               >
-                Back to work
+                {tr("Back to list", "सूची पर वापस")}
               </button>
               <div className="section-heading">
                 <h2>{selected.item}</h2>
@@ -563,78 +646,58 @@ export default function Home() {
             </section>
           ) : (
             <>
-              {(tab === "work" || tab === "money") && (
+              {tab === "money" && (
                 <>
                   <div className="stats-grid">
                     <Stat
-                      label="Potential earnings"
-                      value={money(t.potential_paise || 0)}
-                      note="Value of issued work"
-                      icon={BriefcaseBusiness}
-                    />
-                    <Stat
-                      label="Confirmed payable"
-                      value={money(t.payable_paise || 0)}
-                      note="From confirmed accepted work"
-                      icon={Check}
-                    />
-                    <Stat
-                      label="Payments received"
-                      value={money(t.received_paise || 0)}
-                      note="Confirmed receipts"
-                      icon={Wallet}
-                    />
-                    <Stat
-                      label="Confirmed outstanding"
-                      value={money(t.balance_paise || 0)}
-                      note="Payable less received"
+                      label={wageLabel}
+                      value={value(t.balance_paise)}
                       icon={Clock3}
                       highlight
                     />
+                    <Stat
+                      label={paymentLabel}
+                      value={value(t.received_paise)}
+                      icon={Wallet}
+                    />
+                    <Stat
+                      label={tr("Confirmed payable", "पक्की मज़दूरी")}
+                      value={value(t.payable_paise)}
+                      icon={Check}
+                    />
+                    <Stat
+                      label={tr("Potential value", "संभावित रकम")}
+                      value={value(t.potential_paise)}
+                      icon={BriefcaseBusiness}
+                    />
                   </div>
-                  {tab === "work" && (
-                    <div className="work-banner">
-                      <div className="banner-icon">
-                        <AudioLines size={28} />
-                      </div>
-                      <div>
-                        <h2>Say it. Review it. Keep a record.</h2>
-                        <p>
-                          Use Wispr Flow in the command field, or simply type.
-                        </p>
-                      </div>
-                      <span className="pill">
-                        {caps && caps.phase >= 2
-                          ? "VOICE + TEXT"
-                          : "VOICE · PHASE 2"}
-                      </span>
-                    </div>
-                  )}
                 </>
               )}
-              {(tab === "work" || tab === "records" || tab === "pending") && (
+              {tab === "home" && <WorkspaceInbox data={data} worker={worker} hi={hi}
+                hasDraft={Boolean(workflow.draft && !["committed", "cancelled"].includes(workflow.draft.status))}
+                onDraft={() => {
+                  void workflow.send("continue draft");
+                  requestAnimationFrame(() => document.getElementById("draft-review")?.scrollIntoView({ block: "start" }));
+                }} onOpen={openBatch} />}
+              {["home", "work", "records", "pending", "returns"].includes(tab) && (
                 <section className="panel">
                   <div className="section-heading">
                     <div>
                       <h2>
-                        {tab === "pending"
-                          ? "Waiting for your review"
+                        {tab === "home" ? tr("Recent work", "हाल का काम")
+                          : tab === "returns" ? tr("Return inspections", "वापसी की जाँच")
+                          : tab === "pending"
+                          ? tr("Waiting for your review", "आपकी पुष्टि बाकी")
                           : tab === "records"
-                            ? "Your work records"
-                            : "Your batches"}{" "}
-                        <span className="count">
-                          {data?.batches.filter(
-                            (b) =>
-                              tab !== "pending" || b.acknowledgement === "pending",
-                          ).length || 0}
-                        </span>
+                            ? tr("Your work records", "काम के रिकॉर्ड")
+                            : tr("Work batches", "काम के बैच")}{" "}
+                        <span className="count">{listedBatches.length}</span>
                       </h2>
-                      <p className="muted">
-                        {tab === "pending"
-                          ? "Review the exact shared terms before responding."
-                          : "Every batch has its own terms and its own story."}
-                      </p>
                     </div>
+                    {!worker && tab === "work" && <Button variant="outline" onClick={() => {
+                      showSection("pending");
+                      void workflow.guideScreen("pending");
+                    }}>{tr("Acknowledgements", "पुष्टि")} · {data?.pending_count ?? 0}</Button>}
                     {worker && (
                       <Button
                         variant="outline"
@@ -647,26 +710,17 @@ export default function Home() {
                         }}
                       >
                         <Plus size={17} />
-                        New batch
+                        {tr("New batch", "नया बैच")}
                       </Button>
                     )}
                   </div>
                   <div className="batch-list">
-                    {data?.batches
-                      .filter(
-                        (b) =>
-                          tab !== "pending" || b.acknowledgement === "pending",
-                      )
+                    {listedBatches
                       .map((b) => (
                         <button
                           className="batch-row"
                           key={b.id}
-                          onClick={() => {
-                            setSelected(b);
-                            setPanel("settlement");
-                            setFocusPhoto("");
-                            void workflow.guideScreen("batch");
-                          }}
+                          onClick={() => openBatch(b)}
                         >
                           <span className="batch-icon">
                             <Scissors size={24} />
@@ -688,14 +742,13 @@ export default function Home() {
                             <strong>{money(b.potential_paise)}</strong>
                             <small>potential value</small>
                           </span>
-                          <Status batch={b} />
+                          {tab === "returns" ? <span className={`badge ${b.return_confirmed ? "green" : ""}`}>
+                            {b.return_confirmed ? tr("Confirmed", "पुष्टि हुई") : b.settlement_pending === "return" ? tr("Awaiting worker", "कामगार की पुष्टि बाकी") : tr("Ready for inspection", "जाँच के लिए तैयार")}
+                          </span> : <Status batch={b} />}
                           <ChevronRight className="row-chevron" size={18} />
                         </button>
                       ))}
-                    {!data?.batches.filter(
-                      (b) =>
-                        tab !== "pending" || b.acknowledgement === "pending",
-                    ).length && (
+                    {!listedBatches.length && (
                       <div className="empty-state">
                         <PackageCheck size={34} />
                         <h3>
@@ -720,7 +773,7 @@ export default function Home() {
                   <h2>Keep each amount clear</h2>
                   <div className="money-breakdown">
                     <div>
-                      <span>Pending / rework</span>
+                      <span>Conditional rework</span>
                       <strong>{money(t.pending_paise || 0)}</strong>
                     </div>
                     <div>
@@ -733,14 +786,15 @@ export default function Home() {
                   </p>
                   <h3>{worker ? "Open balances and proposals" : "Confirmed dues and pending receipts"}</h3>
                   <div className="batch-list">
-                    {data?.batches.filter((b) => b.balance_paise > 0 || b.settlement_pending).map((b) => (
+                    {data?.batches.filter((b) => b.balance_paise > 0 || b.received_paise > 0 || b.settlement_pending === "payment").map((b) => (
                       <button className="batch-row" key={b.id} onClick={() => {
                         setSelected(b);
                         setPanel("settlement");
                         void workflow.runBatchAction({ tool: "balance", batch_ref: b.id });
                       }}>
                         <span className="batch-main"><strong>{b.id} · {b.item}</strong>
-                          {b.settlement_pending && <small>Worker {b.settlement_pending} confirmation pending</small>}
+                          {b.settlement_pending === "payment" && <small>{worker ? "Confirm payment received" : "Awaiting worker receipt confirmation"}</small>}
+                          {b.received_paise > 0 && <small>{money(b.received_paise)} · {worker ? "confirmed received" : "confirmed paid"}</small>}
                         </span>
                         <span className="batch-value"><strong>{money(b.balance_paise)}</strong><small>confirmed outstanding</small></span>
                       </button>
@@ -755,14 +809,22 @@ export default function Home() {
                     <div className="worker-row" key={w.id}>
                       <span className="avatar">{w.name[0]}</span>
                       <strong>{w.name}</strong>
-                      <span className="muted">Fictional demo account</span>
+                      <span className="muted">{data.batches.filter((batch) => batch.worker_id === w.id).length} {tr("shared batches", "साझा बैच")}</span>
                     </div>
                   ))}
                 </section>
               )}
               {tab === "help" && (
                 <section className="panel">
-                  <h2>A workspace that speaks your language</h2>
+                  <h2>{tr("Help & Review", "मदद और समीक्षा")}</h2>
+                  {worker && <div className="task-list">
+                    <h3>{tr("Evidence, rates and private reviews", "साक्ष्य, दर और निजी समीक्षा")}</h3>
+                    {data?.batches.map((batch) => <button type="button" className="task-row" key={batch.id}
+                      onClick={() => void workflow.runBatchAction({ tool: "discrepancies", batch_ref: batch.id })}>
+                      <FolderHeart size={20} /><span><strong>{batch.id} · {batch.item}</strong><small>{batch.contractor}</small></span><ChevronRight size={17} />
+                    </button>)}
+                    {!data?.batches.length && <p className="muted">{tr("Save a work record to review it here.", "यहाँ समीक्षा के लिए काम का रिकॉर्ड सहेजें।")}</p>}
+                  </div>}
                   <p>
                     Start a voice conversation and choose Hindi or English.
                     If you enable auto-send, finish speaking in Wispr Flow to send
@@ -791,7 +853,7 @@ export default function Home() {
                     ))}
                   </div>
                   <p className="muted">
-                    Private help notes and formal review · Pending · Phase 6
+                    Formal dispute resolution · Pending · Phase 6
                   </p>
                 </section>
               )}
@@ -800,15 +862,12 @@ export default function Home() {
           <footer className="content-footer">
             <ShieldCheck size={15} />
             Worker-controlled records. Shared only by choice.
-            <span>Phases {caps && caps.phase > 1 ? `1–${caps.phase}` : "1"} · SwarHaq</span>
+            {!worker && <button type="button" className="text-button" onClick={() => {
+              showSection("help");
+              void workflow.guideScreen("help");
+            }}>{tr("Help", "मदद")}</button>}
           </footer>
         </main>
-        <Composer
-          workflow={workflow}
-          role={user.role}
-          aiStatus={workflow.aiStatus || caps?.ai_status || "missing_key"}
-          diagnosticsEnabled={caps?.voice_diagnostics === true}
-        />
       </div>
     </div>
   );
@@ -828,26 +887,32 @@ function Brand() {
 function Stat({
   label,
   value,
-  note,
   icon: Icon,
   highlight = false,
+  note,
+  onOpen,
 }: {
   label: string;
   value: string;
-  note: string;
   icon: typeof Wallet;
   highlight?: boolean;
+  note?: string;
+  onOpen?: () => void;
 }) {
-  return (
-    <section className={`stat ${highlight ? "highlight" : ""}`}>
+  const className = `stat ${highlight ? "highlight" : ""}`;
+  const content = (
+    <>
       <div>
-        <span>{label}</span>
-        <Icon size={19} />
+        <span className="stat-label"><Icon size={15} aria-hidden="true" />{label}</span>
+        {onOpen && <ArrowUpRight size={19} className="stat-arrow" aria-hidden="true" />}
       </div>
       <strong>{value}</strong>
-      <small>{note}</small>
-    </section>
+      {note && <small>{note}</small>}
+    </>
   );
+  return onOpen
+    ? <button type="button" className={`${className} stat-link`} onClick={onOpen}>{content}</button>
+    : <section className={className}>{content}</section>;
 }
 function Status({ batch }: { batch: Batch }) {
   return (

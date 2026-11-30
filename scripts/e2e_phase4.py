@@ -67,13 +67,14 @@ def verify(worker, contractor):
     )
     assert (both["rework_paise"], both["rejected_paise"], both["disputed_paise"]) == (
         32000,
-        16000,
         0,
+        16000,
     )
 
 
 def run(worker, contractor):
     batch = request(worker, "/batches/A104")
+    unrelated = request(worker, "/batches/B205")
     assert batch["acknowledgement"] == "acknowledged" and not batch["return_confirmed"]
     assert turn(worker, "photo lo A104")["panel"] == "capture"
     for piece in (4, 9, 12):
@@ -96,7 +97,7 @@ def run(worker, contractor):
     turn(contractor, "haan", ack)
     proposal = turn(
         contractor,
-        "return A104 accepted 19 rework 4 rejected 2 reason stains; pieces 04,09 rejected stain",
+        "return A104 accepted 19 rework 4 disputed 2 reason stains; pieces 04,09 disputed stain",
     )
     proposed = turn(contractor, "haan", proposal["review"])["batch"]
     assert proposed["payable_paise"] == 0
@@ -117,7 +118,10 @@ def run(worker, contractor):
     turn(worker, "haan", receipt)
     assert turn(worker, "why A104")["panel"] == "timeline"
     assert turn(worker, "receipt A104")["panel"] == "receipt"
+    assert turn(worker, "prepare whatsapp A104")["client_action"] == {"type": "whatsapp_prepare", "batch_id": "A104"}
     assert "1520 rupees" in request(worker, "/batches/A104/receipt")["text"]["en"]
+    assert request(worker, "/batches/B205") == unrelated
+    assert batch["potential_paise"] == 200000
 
 
 if __name__ == "__main__":

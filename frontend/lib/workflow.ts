@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Batch, type User } from "./api";
-import { batchPanels, sections, type ActionRequest, type BatchPanel, type ClientAction, type Section } from "./client-actions";
-import { connectionIssue, type Guidance } from "./guidance";
+import { batchPanels, sections, type ActionRequest, type BatchPanel, type ClientAction, type PhotoStep, type Section } from "./client-actions";
+import { connectionIssue, type Guidance, type Language } from "./guidance";
 import { useSpeechGuidance } from "./speech";
+import { isPromptEcho } from "./voice-input";
 
 const refreshIssue: Guidance = {
   text: {
@@ -39,6 +40,22 @@ type BatchControl = {
   photo_id?: string;
   piece?: number;
 };
+export type HistoryFilter = {
+  metric: "all" | "issued" | "returned" | "accepted" | "received" | "due" | "pending" | "rates" | "peak"
+    | "active" | "next_due" | "remaining" | "latest_rate" | "payment_sources" | "rework" | "rejected"
+    | "batches" | "workers" | "pending_returns" | "pending_payments" | "photos" | "pending_photos";
+  start?: string;
+  end?: string;
+  item?: string;
+  contractor?: string;
+  worker?: string;
+  status?: "private" | "shared" | "pending" | "acknowledged" | "declined";
+};
+export type ReturnFields = Partial<Record<"accepted" | "rework" | "rejected" | "disputed", number>> & {
+  reason?: string;
+  rework_instruction?: string;
+  findings?: { piece: number; outcome: "rework" | "rejected" | "disputed"; condition: "stain" | "tear" | "defect" | "other" }[];
+};
 export type Result = {
   draft?: Draft | null;
   response_text?: string;
@@ -49,10 +66,29 @@ export type Result = {
   panel?: BatchPanel;
   client_action?: ClientAction;
   evidence?: { id: string };
+  return_draft?: { batch_id: string; fields: ReturnFields } | null;
+  confirmation_required?: boolean;
+  end_voice_session?: boolean;
+  conversation?: {
+    reply: Guidance;
+    speech: Guidance;
+    language: Language;
+    status: string;
+    clarification: string | null;
+    approval_required: boolean;
+    phrasing: string;
+  };
+  history?: { metric: string; batch_ids: string[]; batch_count: number }[];
+  tour_active?: boolean;
   review?: {
     id: string;
     guidance: Guidance;
     negative_label?: string;
+    batch_id?: string;
+    photos?: { id: string; label: string | null; condition: "stain" | "tear" | "defect" | "other"; notes: string }[];
+    return_fields?: ReturnFields;
+    settlement_kind?: "return" | "payment";
+    payment_fields?: { amount_paise: number; reference: string };
     findings?: { label: string; outcome: string; condition: string }[];
   } | null;
 };
@@ -65,15 +101,22 @@ export function useWorkflow(
   diagnosticsEnabled = false,
   selectedBatch?: string,
   selectedPhoto?: string,
+  screen?: string,
+  batchPanel?: string,
 ) {
   const speech = useSpeechGuidance(user?.id, diagnosticsEnabled);
   const { announce, clear } = speech;
   const [thread, setThread] = useState(""),
+    [tourActive, setTourActive] = useState(false),
     [draft, setDraft] = useState<Draft | null>(null),
     [review, setReview] = useState<Result["review"]>(null),
+    [returnDraft, setReturnDraft] = useState<Result["return_draft"]>(null),
     [refreshFailed, setRefreshFailed] = useState(false),
     [aiStatus, setAiStatus] = useState<string>(),
     [busy, setBusy] = useState(false),
+    [voiceEnded, setVoiceEnded] = useState(0),
+    [languagePreference, setLanguagePreference] = useState<Language | "auto">("auto"),
+    [history, setHistory] = useState<Result["history"]>(),
     [clientBusy, setClientBusy] = useState(false),
     [clientAction, setClientAction] = useState<ActionRequest | null>(null),
     [command, setCommand] = useState("");
@@ -83,6 +126,9 @@ export function useWorkflow(
   const navigation = useRef(0);
   const actionSequence = useRef(0);
   const activeClient = useRef(false);
+  const readback = useRef<Guidance | null>(null);
+  const photoStep = useRef<PhotoStep | null>(null);
+  const photoSet = useRef<{ batch: string; ids: string[] } | null>(null);
 
   function reset() {
     session.current++;
@@ -91,12 +137,18 @@ export function useWorkflow(
     clear();
     setDraft(null);
     setReview(null);
+    setReturnDraft(null);
     setCommand("");
     setBusy(false);
     updateClientBusy(false);
     setClientAction(null);
     setRefreshFailed(false);
     setAiStatus(undefined);
+    setHistory(undefined);
+    setTourActive(false);
+    readback.current = null;
+    photoStep.current = null;
+    photoSet.current = null;
     retry.current = null;
   }
 
@@ -107,6 +159,8 @@ export function useWorkflow(
       return;
     }
     const key = `swarhaq-thread-${user.id}`;
+    const preference = localStorage.getItem(`swarhaq-reply-language-${user.id}`);
+    setLanguagePreference(preference === "hi" || preference === "en" ? preference : "auto");
     const id = sessionStorage.getItem(key) || crypto.randomUUID();
     sessionStorage.setItem(key, id);
     setThread(id);
@@ -122,9 +176,9 @@ export function useWorkflow(
           if (!activeRequest.current) {
             setDraft((previous) => previous ?? recovered);
           }
-          if (view === navigation.current) announce(recovered.guidance);
+          if (view === navigation.current) receive({ ...r, guidance: recovered.guidance }, true);
         } else {
-          api<Guidance>("/guidance/navigation/work")
+          api<Guidance>("/guidance/navigation/home")
             .then((guidance) => {
               if (current === session.current && view === navigation.current)
                 announce(guidance);
@@ -135,20 +189,26 @@ export function useWorkflow(
       .catch(() => {});
   }, [user?.id]);
 
-  function receive(result: Result, announceResponse: boolean) {
+  function receive(result: Result, announceResponse: boolean, keepCapture = false) {
     if (result.draft !== undefined) setDraft(result.draft);
     if (result.review !== undefined) setReview(result.review);
+    if (result.return_draft !== undefined) setReturnDraft(result.return_draft);
+    else if (result.review) setReturnDraft(null);
     if (!announceResponse) return;
+    setHistory(result.history);
+    if (result.tour_active !== undefined || result.end_voice_session) setTourActive(!!result.tour_active);
+    if (result.end_voice_session) setVoiceEnded((value) => value + 1);
     if (result.navigation && sections.includes(result.navigation)) onNavigate(result.navigation);
     if (result.batch)
-      onBatch(result.batch, result.panel && batchPanels.includes(result.panel) ? result.panel : undefined, result.evidence?.id);
+      onBatch(result.batch, keepCapture ? "capture" : result.panel && batchPanels.includes(result.panel) ? result.panel : undefined,
+        keepCapture ? undefined : result.evidence?.id);
     if (result.ai_status && result.ai_status !== "explicit") setAiStatus(result.ai_status);
     const action = result.client_action;
     setClientAction(null);
     switch (action?.type) {
       case "language":
         if (action.language === "en" || action.language === "hi")
-          speech.changeLanguage(action.language);
+          changeLanguagePreference(action.language);
         break;
       case "replay":
       case "read_details": {
@@ -161,11 +221,27 @@ export function useWorkflow(
       case "camera_capture":
       case "camera_close":
       case "photo_save":
+      case "photo_step":
       case "whatsapp_prepare":
         setClientAction({ id: ++actionSequence.current, action });
         break;
     }
-    if (result.guidance) announce(result.guidance);
+    if (result.conversation && languagePreference === "auto" && action?.type !== "language" && speech.language !== result.conversation.language)
+      speech.changeLanguage(result.conversation.language, false);
+    const guidance = result.conversation?.speech ?? result.guidance;
+    if (guidance && !keepCapture) {
+      const awaitingApproval = Boolean(guidance.details && (
+        result.confirmation_required ?? (Boolean(result.review) || result.draft?.status === "ready")
+      ));
+      readback.current = awaitingApproval ? guidance : null;
+      announce(guidance, false, result.conversation?.reply, awaitingApproval);
+    }
+  }
+
+  function changeLanguagePreference(value: Language | "auto") {
+    setLanguagePreference(value);
+    if (user) localStorage.setItem(`swarhaq-reply-language-${user.id}`, value);
+    if (value !== "auto") speech.changeLanguage(value);
   }
 
   function updateClientBusy(value: boolean) {
@@ -197,6 +273,7 @@ export function useWorkflow(
     path: string,
     body: Record<string, unknown>,
     method = "POST",
+    keepCapture = false,
   ) {
     if (activeRequest.current) return null;
     activeRequest.current = true;
@@ -214,10 +291,10 @@ export function useWorkflow(
         body: JSON.stringify({ ...body, request_id: retry.current.id }),
       });
       if (current !== session.current) return null;
-      receive(result, view === navigation.current);
+      receive(result, view === navigation.current, keepCapture);
       retry.current = null;
       try {
-        await refresh();
+        if (path !== "/voice/turn" || result.conversation?.status === "operation_completed") await refresh();
       } catch {
         if (current === session.current) setRefreshFailed(true);
       }
@@ -235,18 +312,33 @@ export function useWorkflow(
   }
   async function send(
     text = command,
-    submission: "manual" | "auto" | "decision" = "manual",
+    submission: "manual" | "auto" | "decision" | "live" | "wispr" = "manual",
     batchControl?: BatchControl,
+    historyFilter?: HistoryFilter,
+    tourControl?: "next" | "stop",
   ) {
     if (!text.trim() || !thread || activeRequest.current) return;
+    const step = batchPanel === "capture" && !batchControl && !historyFilter && !tourControl && submission !== "decision"
+      ? photoStep.current : null;
+    const lastPrompt = speech.message?.guidance.text[speech.language];
+    if (submission === "live" && lastPrompt && isPromptEcho(text, lastPrompt)) return;
     speech.prepareForTurn();
     const result = await mutate("/voice/turn", {
       text,
       thread_id: thread,
+      reply_language: languagePreference,
       ...(batchControl ? { batch_control: batchControl } : {}),
+      ...(historyFilter ? { history_filter: historyFilter } : {}),
+      ...(tourControl ? { tour_control: tourControl } : {}),
       ...(selectedBatch ? { selected_batch: selectedBatch } : {}),
       ...(selectedPhoto ? { selected_photo: selectedPhoto } : {}),
-      ...(submission === "auto" ? { auto_submitted: true } : {}),
+      ...(selectedBatch && photoSet.current?.batch === selectedBatch && photoSet.current.ids.length
+        ? { recent_photo_ids: photoSet.current.ids } : {}),
+      ...(screen ? { screen } : {}),
+      ...(selectedBatch && batchPanel ? { batch_panel: batchPanel } : {}),
+      ...(step ? { photo_step: step } : {}),
+      ...(submission === "auto" || submission === "live" || submission === "wispr" ? { auto_submitted: true } : {}),
+      ...(submission === "live" || submission === "wispr" ? { voice_input: submission } : {}),
       ...(submission === "decision" ? { explicit_decision: true } : {}),
       ...(review ? { review_id: review.id } : {}),
       ...(draft && !["committed", "cancelled"].includes(draft.status)
@@ -263,7 +355,7 @@ export function useWorkflow(
       const current = await api<Draft>(`/drafts/${draft.id}`);
       if (id !== navigation.current) return;
       setDraft(current);
-      announce(current.guidance);
+      receive({ draft: current, guidance: current.guidance, confirmation_required: !review && current.status === "ready" }, true);
     } catch (e) {
       if (id === navigation.current) reportError(e);
     }
@@ -272,22 +364,48 @@ export function useWorkflow(
     thread,
     draft,
     review,
+    returnDraft,
     speech,
+    history,
+    tourActive,
+    voiceEnded,
+    languagePreference,
+    changeLanguagePreference,
     refreshNotice: refreshFailed ? refreshIssue.text[speech.language] : null,
     aiStatus,
     busy,
     clientBusy,
     clientAction,
+    consumeClientAction: (id: number) => setClientAction((current) => current?.id === id ? null : current),
+    setPhotoStep: (step: PhotoStep | null) => {
+      photoStep.current = step;
+    },
+    announcePhotoReview: (guidance: Guidance) => announce(guidance, false, guidance, true),
     updateClientBusy,
     acceptsVoiceTurn: () => !!thread && !activeRequest.current && !activeClient.current && !speech.isActive(),
+    pendingVoiceReview: () => readback.current,
+    readDraftDetails: (current: Draft) => speech.readDetails(
+      !review && readback.current && current.id === draft?.id && current.version === draft.version
+        ? readback.current : current.guidance,
+    ),
     command,
     setCommand,
     reset,
     reportError,
     guideScreen,
     mutate,
+    startPhotoSet: (batch: string) => { photoSet.current = { batch, ids: [] }; },
+    saveEvidence: async (path: string, fields: Record<string, unknown>) => {
+      const result = await mutate(path, fields, "POST", true);
+      const set = photoSet.current;
+      if (set && result?.batch?.id === set.batch && result.evidence && !set.ids.includes(result.evidence.id))
+        set.ids.push(result.evidence.id);
+      return result;
+    },
     send,
     runBatchAction: (action: BatchControl) => send(action.tool, "manual", action),
+    searchHistory: (filter: HistoryFilter) => send("search work records", "manual", undefined, filter),
+    continueTour: (action: "next" | "stop") => send("guided tour", "manual", undefined, undefined, action),
     reloadDraft,
   };
 }

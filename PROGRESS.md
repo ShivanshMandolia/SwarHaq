@@ -1,5 +1,17 @@
 # Progress and verification
 
+## Phase 4.1 conversational agent
+
+- A standalone spoken “isko kar do” confirms the currently reviewed version. Live Voice offers a one-time private readback when automatic private speech is off. The website tour has a role-specific local path when Gemini is unavailable.
+
+- Extended the agent with DB reads for open work, deadlines, prior rates, receipt comparisons, rework, rejected pieces and photo acknowledgement. Help can explain the relevant workflow, clarify its prior answer and guide each role through the appropriate screens.
+- Private details and public replies use local voices. Synthesis failures after playback starts leave replay and text available. The microphone pauses briefly after playback before listening again.
+
+- Added Live Voice, retained Wispr Flow Desktop, and kept typed forms on the same LangGraph conversation.
+- Added actor-scoped reports for issue, return, acceptance and receipt dates, period comparisons, application guidance, and topic changes. Manual ledger search works without a key.
+- Added semantic spoken approvals, exact readback and session consent, Hindi and English pronunciation, and automatic reply language.
+- See the [verification report](docs/phase-41-acceptance.md) for test coverage and remaining device checks. Phases 5–11 remain Pending.
+
 ## Phase 1 — complete
 Clear project README, Docker web/api/db stack, Alembic foundation migration, idempotent S001/S002 fictional seed, server-side sessions, role-filtered dashboards, consistent money projections, mobile navigation, batch detail, persistent composer preview and capability registry.
 
@@ -89,5 +101,50 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - Continuous voice mode sends eligible native dictation pastes after a cancellation window and speaks each response in the selected language. The command field regains focus between turns, including while a draft is ready. The user ends the conversation when finished. Standalone review decisions wait for Send or a confirmation button.
 - Verified on 30 November 2026 with a no-key production Compose build, TypeScript, migration `004b`, all 44 PostgreSQL tests, all 15 frontend speech and input tests, and HTTP smoke and Phase 2–4 rehearsals. All eleven requested utterances were exercised through the application with mocked Gemini outputs. Tests covered prior-record references, rate deltas, quantity corrections, distinct issue and due dates, payment confirmation boundaries, recorded rejection reasons, private photos, and timelines.
 - The in-app browser reported completed automatic replies in English and Hindi. The clipboard bridge did not reproduce native Wispr Flow paste, and the desktop browser check timed out. Live Gemini checks confirmed draft creation, the 30-to-35-piece correction, the overall wage question, and the B205 summary. The updated production build, 16 speech and input tests, and 9 agent boundary tests passed. Real Wispr Flow dictation and physical audio remain device checks.
+
+### Phase 4.1 one-command photo capture
+
+- A spoken request to take a photo opens the selected batch's camera, waits for the first frame, then shows and announces the local preview. Opening the camera shows a live preview. Saving evidence remains a separate action.
+- PostgreSQL regression passed 62 tests. TypeScript, all 23 frontend tests, the production Docker rebuild and the HTTP smoke check passed. The camera regression covers batch authorization, Gemini routing, Hindi and Hinglish variants, cancellation and frame readiness.
+- An isolated Chrome session with a simulated camera produced a JPEG preview from `photo kheeche S001` while the camera was closed. `open camera S001` showed only the live preview. Neither command saved evidence. Live Gemini routed a natural English paraphrase to the shutter. Physical camera and live dictation still need a device check.
+
+### Phase 4.1 database answers and proposal edits
+
+- Record questions use authorized PostgreSQL reports, including counts for work, pending batch acknowledgements, workers, settlement proposals and evidence. The active screen helps resolve short follow-ups. Shared acknowledgement counts are included in spoken guidance, and private readback remains consent-gated.
+- The `edit_draft` and `edit_settlement` tools update an exact open draft or unsent proposal and require approval of the new preview. Tests cover stale approvals, permission scopes, a zero-count acknowledgement reply and recovery from a navigation misroute.
+- The rebuilt app returned live Gemini-guided counts matching PostgreSQL for acknowledgements, workers and pending payment proposals. A natural Gemini draft edit changed 25 pieces to 30, kept the rate and requested fresh confirmation. The temporary draft was cancelled after testing. The HTTP smoke check, 66-test backend regression run and 23 frontend tests passed.
+
+### Phase 4.1 guided photo capture
+
+- The capture panel asks for a count, then guides the worker through a camera capture or file upload, optional piece label, condition and private review for each photo. An upload failure keeps the preview and the current position. A successful save advances to the next photo.
+- Photo answers are scoped to the current batch and browser step. Short answers have a deterministic path, and a constrained Gemini parser handles natural descriptions. Live Voice ignores recognized echoes of the current photo prompt.
+- An isolated Chrome session verified the two-photo flow with a simulated camera, a fictional file, a mocked upload failure and successful retry, correct labels and conditions, and navigation back to the evidence and wage panels. The 67-test PostgreSQL regression run, TypeScript and all 24 frontend tests passed. Live Wispr Flow dictation and the physical camera remain device checks.
+
+### Phase 4.1 grouped evidence and contractor return review
+
+- Workers can share the two recent photos or select an exact group for one versioned confirmation. A stale member blocks the whole group. Contractors acknowledge each shared version independently. Evidence lookup reads piece numbers and conditions through the existing private readback controls.
+- A contractor's guided return review collects approved, rework, rejected and disputed counts, rework instructions, and the reason for exceptions. The form and preview show separate values, and the existing worker decision establishes payable wages.
+- Live Gemini opened the review from a natural request to assess good pieces and pieces needing rework. It captured the dictated instructions and reason, and produced the preview before any ledger change.
+- PostgreSQL passed 69 regression tests and all 8 focused return and evidence tests on rerun. One earlier focused run hit an intermittent historical timestamp-order assertion. TypeScript, all 24 frontend tests, the production Docker build and HTTP smoke check passed. An isolated Chrome check with fictional fixtures verified the group confirmation and the contractor form's counts, amounts and separate preview.
+
+### Phase 4.1 Gemini latency repair
+
+- The full provider-side proposal schema still timed out at 30 seconds in a controlled probe. The API now uses JSON mode with the compact schema in the prompt, then validates the full typed proposal and response language locally before dispatch. The 12-second provider deadline and the deterministic fallback were retained.
+- The deployed `/api/voice/turn` returned live Gemini responses with the configured key for English help in 4.83 seconds, a contractor payment count in 3.80 seconds, and Hindi help in 4.23 seconds. The count matched the dashboard and capabilities reported Gemini active. All 69 PostgreSQL tests and the HTTP smoke check passed.
+- A separate live test on a fictional batch verified that a natural contractor request still opens the guided return review, captures the rework instructions and reason, and prepares a preview before wages change.
+
+### Phase 4.1 workspace and receipt presentation
+
+- Worker Home shows unpaid wages, confirmed receipts and actions for the worker. Contractor Home links to shared terms and evidence acknowledgements, inspections and payment declarations. Status panels distinguish who can act and who is waiting.
+- The royal-blue and white interface has a smaller voice composer with Live Voice, Wispr Flow and typing. A separate “yes” approves the current versioned review. Approval details play on request. Gemini interprets natural payment declarations and the application asks for missing batch, amount and reference fields.
+- Batch detail shows scoped actors, timestamps, payment state, shared evidence and sources for potential discrepancies. Worker review drafts stay private. The WhatsApp preview includes accepted quantity and separate confirmed and unresolved values.
+- PostgreSQL regression passed all 71 tests. TypeScript and all 24 frontend tests passed. The full A104 regression verified ₹2,000 potential, ₹1,520 payable, ₹320 conditional rework and ₹160 disputed. A declaration left ₹1,520 unpaid until worker receipt confirmation. The same fixture verified separate evidence acknowledgements, private data, receipt scope and duplicate-receipt protection.
+- A clean Compose source directory without `.env` opened both dashboards and reported `missing_key`. The Phase 2 and Phase 4 HTTP rehearsals passed, and the photos and ledger survived a restart of the isolated stack. Chrome verified the desktop worker’s typed draft and independent spoken confirmation with simulated Web Speech. A separate mobile-sized Chrome session verified the contractor’s Hindi layout and Returns navigation. Physical audio, microphone and Wispr Flow dictation are device checks.
+- With the configured key, the local app returned live Gemini answers in English and Hindi and matched the contractor’s payment count to PostgreSQL. The real Gemini payment rehearsal asked each missing-field question and reconciled the fictional payment after independent approvals. All eight conversational acceptance questions routed to the expected records or review.
+
+### Phase 4.1 graphite and lime interface
+
+- The sign-in and workspace screens use a graphite palette with lime actions and emerald ambient lighting. The Home composer sits alongside live wage totals, and the two main totals open the money view. Confirmation and voice surfaces use restrained glass effects, and evidence and payment cards use solid surfaces.
+- Chrome verified desktop and Hindi mobile layouts, role navigation, the ledger figures, simulated listening animation and reduced-motion behavior. The composer remained active as the worker opened My Money. TypeScript, all 24 frontend tests and the isolated no-key Docker smoke check passed.
 
 ## Phases 5–11 — Pending

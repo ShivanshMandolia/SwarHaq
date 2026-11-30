@@ -1,5 +1,7 @@
 # Release verification · 30 November 2026
 
+See [Phase 4.1 verification](phase-41-acceptance.md) for the current conversational agent checks. The results below cover the earlier Phase 2 release.
+
 Release source: Phase 2 implementation commit `f0f0a43` after Phase 1 `e4d4ef2`. Subsequent release-note changes contain documentation only.
 
 ## Results

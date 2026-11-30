@@ -57,8 +57,8 @@ def preview(db, batch, review):
     issued_en = f"Issued {row['issued_date']}. " if row["issued_date"] else ""
     issued_hi = f"काम मिलने की तारीख {row['issued_date']}। " if row["issued_date"] else ""
     guidance = guide(
-        f"Review the exact terms on screen, or choose Read details aloud in private. Send yes or haan to {en}, or no or nahi to cancel.",
-        f"स्क्रीन पर शर्तें जाँचें या अकेले में विवरण सुनें दबाएं। {hi} के लिए हाँ भेजें, या रद्द करने के लिए नहीं भेजें।",
+        f"Would you like to {en}?",
+        f"क्या आप {hi} की पुष्टि करना चाहते हैं?",
         details={
             "en": f"To {en}, review batch {row['id']}, version {row['version']}. {row['quantity']} pieces of {row['item']} at {amount(row['rate_paise'], 'en')} per piece. {issued_en}Due {row['due_date']}. Worker {row['worker']}. Contractor {row['contractor']}. Material notes: {row['material_notes'] or 'none'}. Send yes to confirm or no to cancel.",
             "hi": f"{hi} के लिए बैच {row['id']} का संस्करण {row['version']} जाँचें। काम {row['item']}। {row['quantity']} पीस, प्रति पीस {amount(row['rate_paise'], 'hi')}। {issued_hi}देने की तारीख {row['due_date']}। कामगार {row['worker']}। ठेकेदार {row['contractor']}। सामग्री: {row['material_notes'] or 'कोई नहीं'}। पुष्टि के लिए हाँ या रद्द करने के लिए नहीं भेजें।",

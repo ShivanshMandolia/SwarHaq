@@ -1,17 +1,18 @@
-from sqlalchemy import select
-from .models import Batch, Event, SettlementProposal, User
+from sqlalchemy import func, select
+from .models import Batch, Event, Evidence, SettlementProposal, User
 from .snapshots import snapshot_for
 from .transactions import digest
 from .guidance import GuidanceError
 
 
-def visible_batches(db, actor):
-    stmt = select(Batch)
+def scope_batches(stmt, actor):
     if actor.role == "worker":
-        stmt = stmt.where(Batch.worker_id == actor.id)
-    else:
-        stmt = stmt.where(Batch.contractor_id == actor.id, Batch.visibility == "shared")
-    return list(db.scalars(stmt.order_by(Batch.created_at.desc(), Batch.id)))
+        return stmt.where(Batch.worker_id == actor.id)
+    return stmt.where(Batch.contractor_id == actor.id, Batch.visibility == "shared")
+
+
+def visible_batches(db, actor):
+    return list(db.scalars(scope_batches(select(Batch), actor).order_by(Batch.created_at.desc(), Batch.id)))
 
 
 def get_batch(db, actor, batch_id, lock=False):
@@ -63,6 +64,7 @@ def projection(db, batch, events=None):
         "rework_paise": rework,
         "disputed_paise": disputed,
         "rejected_paise": rejected,
+        "unresolved_paise": rework + disputed,
         "outcomes": counts,
         "return_confirmed": returned,
     }
@@ -102,12 +104,21 @@ def dashboard(db, actor):
         "pending_paise",
         "disputed_paise",
         "rejected_paise",
+        "unresolved_paise",
     ]
+    awaiting_evidence = {}
+    if actor.role == "contractor" and rows:
+        awaiting_evidence = dict(db.execute(
+            select(Evidence.batch_id, func.count(Evidence.id))
+            .where(Evidence.batch_id.in_([row["id"] for row in rows]), Evidence.visibility == "shared")
+            .group_by(Evidence.batch_id)
+        ).all())
     return {
         "batches": rows,
         "totals": {k: sum(b[k] for b in rows) for k in keys},
         "pending_count": sum(b["acknowledgement"] == "pending" for b in rows),
         "settlement_pending_count": sum(bool(b["settlement_pending"]) for b in rows),
+        "awaiting_evidence": awaiting_evidence,
         "workers": list(
             {
                 b["worker_id"]: {"id": b["worker_id"], "name": b["worker"]}

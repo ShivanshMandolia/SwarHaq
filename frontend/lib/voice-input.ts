@@ -12,10 +12,10 @@ export function stripSpokenSend(text: string) {
   return text.trim().replace(terminal, "").trim();
 }
 
-export function isReviewDecision(text: string) {
-  // Keep these whole-turn words in sync with the server's explicit decisions.
-  const bare = stripSpokenSend(text).replace(/^[ .!?।]+|[ .!?।]+$/g, "");
-  return /^(haan|han|yes|हाँ|हां|nahi|nahin|no|नहीं|नही|cancel|radd|रद्द)$/iu.test(bare);
+export function isPromptEcho(transcript: string, prompt: string) {
+  const words = (text: string) => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  const heard = words(transcript).replace(/(?:^| )(?:your turn now|अब आपकी बारी है)$/, "").trim();
+  return heard.split(" ").length >= 4 && ` ${words(prompt)} `.includes(` ${heard} `);
 }
 
 function fromInsertion(text: string, current: string, trusted: boolean, autoSend = false) {

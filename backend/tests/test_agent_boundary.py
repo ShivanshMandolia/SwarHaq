@@ -24,6 +24,27 @@ def propose_with(monkeypatch, adapter):
     monkeypatch.setattr(llm, "interpret", adapter)
 
 
+def test_camera_understands_semantic_capture_and_keeps_an_explicit_request_to_open(clients, monkeypatch):
+    worker, contractor, _, _ = clients
+    acknowledged(worker, contractor)
+    proposals = {
+        "Could you get an image of this bundle for me?": Proposal(tool="camera_capture"),
+        "photo kheeche A104": Proposal(tool="camera_open"),
+        "open the camera A104": Proposal(tool="camera_capture"),
+    }
+    propose_with(monkeypatch, lambda ctx: (proposals[ctx["transcript"]], "active"))
+
+    for phrase, kind in (
+        ("Could you get an image of this bundle for me?", "camera_capture"),
+        ("photo kheeche A104", "camera_capture"),
+        ("open the camera A104", "camera_open"),
+    ):
+        result = turn(worker, phrase, selected_batch="A104", voice_input="wispr").json()
+        assert result["client_action"] == {"type": kind, "batch_id": "A104"}
+        assert result["ai_status"] == "active"
+        assert "guidance" not in result
+
+
 def test_batch_summary_uses_the_named_batch_when_gemini_omits_it(clients, monkeypatch):
     worker, contractor, _, _ = clients
     assert confirm(worker, form(worker, alias="B205")).status_code == 200
@@ -85,10 +106,15 @@ def test_manual_batch_controls_use_the_authorized_service_without_gemini(clients
     assert turn(worker, "haan", batch_control={**control, "tool": "confirm_payment"}).status_code == 422
 
 
-def test_provider_uses_structured_output_without_accepting_untrusted_fields(monkeypatch):
+def test_provider_json_mode_keeps_the_validated_proposal_contract(monkeypatch):
     monkeypatch.setenv("AI_MODE", "auto")
     monkeypatch.setenv("GEMINI_API_KEY", "fictional-unit-test-key")
     context = {"transcript": "The 21st day of June in 2027", "active_draft": {"missing": ["due_date"]}}
+    replies = iter((
+        '{"tool":"issue","detected_language":"en","due_date":"2027-06-21"}',
+        '{"tool":"issue","detected_language":"en","actor_id":"contractor-demo"}',
+        '{"tool":"issue","due_date":"2027-06-21"}',
+    ))
 
     class Client:
         def __init__(self, **kwargs):
@@ -102,11 +128,17 @@ def test_provider_uses_structured_output_without_accepting_untrusted_fields(monk
 
         def generate_content(self, **kwargs):
             assert json.loads(kwargs["contents"]) == context
-            assert kwargs["config"].response_mime_type == "application/json"
-            assert kwargs["config"].response_json_schema["required"] == ["tool"]
-            return SimpleNamespace(text='{"tool":"issue","actor_id":"contractor-demo"}')
+            config = kwargs["config"]
+            assert config.response_mime_type == "application/json"
+            assert config.response_json_schema is None
+            contract = json.loads(config.system_instruction.rsplit("\n", 1)[-1])
+            assert set(contract["required"]) == {"tool", "detected_language"}
+            return SimpleNamespace(text=next(replies))
 
     monkeypatch.setattr(llm.genai, "Client", Client)
+    proposal, status = llm.interpret(context)
+    assert status == "active" and proposal.due_date == date(2027, 6, 21)
+    assert llm.interpret(context) == (None, "invalid_response")
     assert llm.interpret(context) == (None, "invalid_response")
     with pytest.raises(ValidationError):
         Proposal.model_validate({"tool": "confirm_payment"})
@@ -216,13 +248,13 @@ def test_partial_payment_proposal_survives_a_clarification(clients, monkeypatch)
     def adapter(context):
         if context["transcript"] == "It was cash envelope K2.":
             assert context["pending_proposal"]["amount_paise"] == 50000
-            assert context["previous_question"]["en"] == "What is the payment reference?"
+            assert context["previous_question"]["en"] == "What reference should I record for this payment?"
             return Proposal(tool="payment", reference="cash envelope K2"), "active"
         return Proposal(tool="payment", batch_ref="A104", amount_paise=50000), "active"
 
     propose_with(monkeypatch, adapter)
-    question = turn(contractor, "I handed over five hundred for this batch.").json()
-    assert question["guidance"]["text"]["en"] == "What is the payment reference?"
+    question = turn(contractor, "I handed over five hundred for this batch.", selected_batch="A104").json()
+    assert question["guidance"]["text"]["en"] == "What reference should I record for this payment?"
     review = turn(contractor, "It was cash envelope K2.").json()
     assert review["confirmation_required"] and review["review"]
     assert worker.get("/batches/A104").json()["settlement_pending"] is None

@@ -66,6 +66,7 @@ export type Batch = {
   disputed_paise: number;
   rework_paise: number;
   rejected_paise: number;
+  unresolved_paise: number;
   outcomes: Record<"accepted" | "rework" | "rejected" | "disputed", number>;
   return_confirmed: boolean;
   settlement_pending: "return" | "payment" | null;
@@ -75,6 +76,7 @@ export type Dashboard = {
   totals: Record<string, number>;
   pending_count: number;
   settlement_pending_count: number;
+  awaiting_evidence: Record<string, number>;
   workers: { id: string; name: string }[];
 };
 export type Capabilities = {

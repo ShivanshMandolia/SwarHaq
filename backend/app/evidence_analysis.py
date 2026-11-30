@@ -5,7 +5,7 @@ from sqlalchemy import select
 from . import domain, evidence, settlement
 from .batch_review import response
 from .guidance import GuidanceError, amount, guide
-from .models import Batch, DisputeReview, Event, uid
+from .models import Batch, DisputeReview, Event, User, uid
 from .piece_labels import CONDITIONS, piece_label
 from .transactions import digest
 
@@ -41,6 +41,7 @@ def discrepancies(batch, photos, proposed):
     if not proposed:
         return []
     result = []
+    prior_labels = proposed.payload.get("evidence_at_return")
     for item in proposed.payload.get("findings", []):
         if (
             item["outcome"] not in ("rejected", "disputed")
@@ -53,8 +54,11 @@ def discrepancies(batch, photos, proposed):
             if photo.piece_no == item["piece"]
             and photo.condition == item["condition"]
             and photo.labelled_at
-            and photo.recorded_at < proposed.created_at
-            and photo.labelled_at < proposed.created_at
+            and (
+                prior_labels.get(photo.id) == photo.labelled_at.isoformat()
+                if prior_labels is not None
+                else photo.recorded_at < proposed.created_at and photo.labelled_at < proposed.created_at
+            )
         ]
         if matches:
             result.append(
@@ -144,6 +148,20 @@ def data(db, actor, batch_id):
     batch = domain.get_batch(db, actor, batch_id)
     photos = evidence.visible(db, actor, batch)
     proposed, confirmed = return_record(db, batch)
+    events = domain.batch_events(db, batch)
+    photo_lookup = {photo.id: photo for photo in photos}
+    photo_details = {
+        photo.id: {"uploader": db.get(User, photo.uploader_id).name, "shared_at": None, "acknowledged_at": None}
+        for photo in photos
+    }
+    for event in events:
+        history_key = {"evidence_share": "shared_at", "evidence_share_group": "shared_at",
+                       "evidence_acknowledge": "acknowledged_at"}.get(event.type)
+        if history_key:
+            for snapshot in evidence.history_snapshots(event, photo_lookup, "contractor"):
+                photo_details[snapshot["id"]][history_key] = evidence.iso(event.created_at)
+    flags = discrepancies(batch, photos, proposed)
+    return_sources = {event.payload["proposal_id"]: event for event in events if event.type == "return_proposed"}
     drafts = []
     if actor.role == "worker":
         drafts = [
@@ -160,7 +178,14 @@ def data(db, actor, batch_id):
     return {
         "batch_id": batch.id,
         "evidence": [evidence.view(row) for row in photos],
-        "discrepancies": discrepancies(batch, photos, proposed),
+        "photo_details": photo_details,
+        "discrepancies": flags,
+        "return_sources": {
+            key: {"at": evidence.iso(event.created_at), "reason": event.payload.get("reason") or "",
+                  "piece_paise": event.payload.get("rate_paise", batch.rate_paise)}
+            for key in {flag["return_id"] for flag in [*flags, *(flag for draft in drafts for flag in draft["flags"])]}
+            if (event := return_sources.get(key))
+        },
         "return_status": "confirmed" if confirmed else "pending" if proposed else None,
         "current_rate_paise": batch.rate_paise,
         "review_drafts": drafts,
@@ -228,8 +253,8 @@ def exact_snapshot(db, actor, batch_id, piece):
 def preview(db, actor, review):
     batch = domain.get_batch(db, actor, review["batch_id"])
     prompt = guide(
-        "Review these linked observations. Send yes to save a private review draft, or no to cancel.",
-        "जुड़े रिकॉर्ड जाँचें। निजी समीक्षा मसौदा सहेजने के लिए हाँ, या रद्द करने के लिए नहीं भेजें।",
+        "Would you like to save this private review draft?",
+        "क्या आप यह निजी समीक्षा मसौदा सहेजना चाहते हैं?",
         details={
             "en": f"Review draft for {len(review['snapshot']['flags'])} flagged piece labels. Only you can open it.",
             "hi": f"{len(review['snapshot']['flags'])} पीस लेबल के लिए समीक्षा मसौदा। इसे सिर्फ़ आप खोल सकते हैं।",

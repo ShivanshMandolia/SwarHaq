@@ -1,15 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { api, money, type Batch, type User } from "@/lib/api";
-import { useCamera } from "@/lib/camera";
+import type { Condition } from "@/lib/client-actions";
 import type { Workflow } from "@/lib/workflow";
 import { Button } from "./ui/button";
+import { EvidenceCapture, conditions } from "./evidence-capture";
 
-export const conditions = {
-  stain: "Stain", tear: "Tear", defect: "Defect", other: "Other",
-} as const;
-type Condition = keyof typeof conditions;
+export { conditions } from "./evidence-capture";
 
 type Photo = {
   id: string;
@@ -22,9 +20,11 @@ type Photo = {
   visibility: "private" | "shared" | "acknowledged";
   version: number;
 };
-type Flag = { label: string; piece: number; condition: Condition; outcome: string; evidence_ids: string[] };
+type Flag = { label: string; piece: number; condition: Condition; outcome: string; evidence_ids: string[]; return_id: string };
 type EvidenceResult = {
   evidence: Photo[];
+  photo_details: Record<string, { uploader: string; shared_at: string | null; acknowledged_at: string | null }>;
+  return_sources: Record<string, { at: string; reason: string; piece_paise: number }>;
   discrepancies: Flag[];
   return_status: "pending" | "confirmed" | null;
   current_rate_paise: number;
@@ -33,72 +33,19 @@ type EvidenceResult = {
   review_drafts: { id: string; created_at: string; flags: Flag[]; observations: Photo[] }[];
 };
 
-function photoData(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
-    reader.readAsDataURL(file);
-  });
-}
-
 export function EvidencePanel({ batch, user, workflow, panel, revision, focusPhoto }: {
   batch: Batch; user: User; workflow: Workflow; panel: string; revision: number; focusPhoto: string;
 }) {
   const [data, setData] = useState<EvidenceResult | null>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState("");
-  const [saving, setSaving] = useState(false);
   const [opened, setOpened] = useState("");
   const [failed, setFailed] = useState(false);
-  const handled = useRef(0);
-  const camera = useCamera();
+  const [selected, setSelected] = useState<string[]>([]);
   const worker = user.role === "worker";
+  const hi = workflow.speech.language === "hi";
+  const tr = (en: string, hindi: string) => hi ? hindi : en;
+  const dateTime = (value: string) => new Date(value).toLocaleString(tr("en-IN", "hi-IN"));
   const base = `/batches/${batch.id}/evidence`;
-  const disabled = workflow.busy || saving || !workflow.thread;
-
-  function say(en: string, hi: string, error = false) {
-    workflow.speech.allowNext();
-    workflow.speech.announce({ text: { en, hi } }, error);
-  }
-
-  async function startCamera() {
-    setSaving(true);
-    workflow.updateClientBusy(true);
-    try {
-      if (await camera.open())
-        say("Camera is ready. Say take photo when the preview is visible.",
-            "कैमरा तैयार है। तस्वीर दिखे तो फ़ोटो खींचो कहें।");
-    } catch {
-      say("The camera is unavailable. Check browser permission or upload a photo.",
-          "कैमरा उपलब्ध नहीं है। ब्राउज़र की अनुमति जाँचें या फ़ोटो अपलोड करें।", true);
-    } finally {
-      setSaving(false);
-      workflow.updateClientBusy(false);
-    }
-  }
-
-  async function takePhoto() {
-    setSaving(true);
-    workflow.updateClientBusy(true);
-    try {
-      const photo = await camera.capture();
-      if (!photo) {
-        say("Open the camera and wait for the preview before taking a photo.",
-            "फ़ोटो खींचने से पहले कैमरा खोलें और तस्वीर दिखने तक रुकें।", true);
-        return;
-      }
-      setFile(photo);
-      say("Photo captured. To save it privately, say save photo and give the piece number and condition.",
-          "फ़ोटो ली गई। निजी रूप से सहेजने के लिए फ़ोटो सहेजो कहें और पीस नंबर व हालत बताएं।");
-    } catch {
-      say("The photo could not be captured. Try again or upload a photo.",
-          "फ़ोटो नहीं ली जा सकी। फिर कोशिश करें या फ़ोटो अपलोड करें।", true);
-    } finally {
-      setSaving(false);
-      workflow.updateClientBusy(false);
-    }
-  }
+  const disabled = workflow.busy || workflow.clientBusy || !workflow.thread;
 
   useEffect(() => {
     let active = true;
@@ -109,87 +56,8 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
   }, [base, revision, batch.version]);
 
   useEffect(() => {
-    if (!file) {
-      setPreview("");
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-
-  useEffect(() => {
     if (focusPhoto) setOpened(focusPhoto);
   }, [focusPhoto, revision]);
-
-  useEffect(() => {
-    if (panel !== "capture") {
-      camera.close();
-      setFile(null);
-    }
-  }, [panel]);
-
-  useEffect(() => {
-    const request = workflow.clientAction;
-    if (!worker || panel !== "capture" || workflow.busy || !request || handled.current === request.id) return;
-    const action = request.action;
-    handled.current = request.id;
-    switch (action.type) {
-      case "camera_open":
-        if (action.batch_id === batch.id) void startCamera();
-        break;
-      case "camera_capture":
-        void takePhoto();
-        break;
-      case "camera_close":
-        camera.close();
-        setFile(null);
-        say("Camera closed. You can open it again or upload a photo.",
-            "कैमरा बंद हुआ। इसे फिर खोलें या फ़ोटो अपलोड करें।");
-        break;
-      case "photo_save":
-        if (file) void saveFile(file, action.piece, action.condition, action.notes, null);
-        else say("Take a photo or select a file before saving.", "सहेजने से पहले फ़ोटो खींचें या फ़ाइल चुनें।", true);
-        break;
-    }
-  }, [workflow.clientAction, workflow.busy, panel, worker, batch.id]);
-
-  async function saveFile(photo: File, piece: number | null, condition: string, notes: string, capturedAt: string | null) {
-    if (photo.size > 5 * 1024 * 1024) {
-      say("Choose a photo of up to 5 MB.", "5 एमबी तक की फ़ोटो चुनें।", true);
-      return;
-    }
-    setSaving(true);
-    workflow.updateClientBusy(true);
-    try {
-      const result = await workflow.mutate(base, {
-        expected_version: batch.version,
-        image_base64: await photoData(photo),
-        piece,
-        condition,
-        notes,
-        captured_at: capturedAt,
-      });
-      if (result) {
-        setFile(null);
-        camera.close();
-      }
-    } catch (error) {
-      workflow.reportError(error);
-    } finally {
-      setSaving(false);
-      workflow.updateClientBusy(false);
-    }
-  }
-
-  async function upload(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!file || disabled) return;
-    const fields = new FormData(event.currentTarget);
-    const captureTime = String(fields.get("captureTime") || "");
-    await saveFile(file, fields.get("piece") ? Number(fields.get("piece")) : null,
-      String(fields.get("condition")), String(fields.get("notes")), captureTime ? new Date(captureTime).toISOString() : null);
-  }
 
   function prepare(photo: Photo, action: "label" | "share" | "acknowledge", piece?: number | null) {
     return workflow.mutate(`${base}/${photo.id}/prepare`, {
@@ -197,60 +65,62 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
     });
   }
 
+  const canGroup = worker && batch.acknowledgement === "acknowledged" && !workflow.review
+    && (data?.evidence.filter((photo) => photo.visibility === "private").length ?? 0) >= 2;
+  const chosen = data?.evidence.filter((photo) => photo.visibility === "private" && selected.includes(photo.id)) ?? [];
+
+  async function prepareGroup() {
+    const result = await workflow.mutate(`${base}/prepare-share`, {
+      thread_id: workflow.thread, photos: chosen.map(({ id, version }) => ({ id, version })),
+    });
+    if (result?.review) setSelected([]);
+  }
+
+  function photoMetadata(photo: Photo) {
+    const meta = data?.photo_details[photo.id];
+    return <div className="record-meta">
+      {meta && <p>{tr("Uploaded by", "फ़ोटो जोड़ी")} {meta.uploader}</p>}
+      <p>{tr("Received by SwarHaq", "स्वर हक़ में दर्ज")} · {dateTime(photo.recorded_at)}</p>
+      {photo.captured_at && <p>{tr("Reported capture time", "बताया गया फ़ोटो का समय")} · {dateTime(photo.captured_at)}</p>}
+      {meta?.shared_at && <p>{tr("Shared", "साझा किया")} · {dateTime(meta.shared_at)}</p>}
+      {meta?.acknowledged_at && <p>{tr("Evidence acknowledged", "फ़ोटो देखने की पुष्टि")} · {dateTime(meta.acknowledged_at)}</p>}
+      {photo.notes && <p>{photo.notes}</p>}
+    </div>;
+  }
+
+  function returnSource(flag: Flag) {
+    const source = data?.return_sources[flag.return_id];
+    if (!source) return null;
+    return <div className="record-meta">
+      <p>{tr("Affected pieces", "संबंधित पीस")} · 1 · {tr("Value at the agreed rate", "तय दर पर रकम")} · {money(source.piece_paise)}</p>
+      <p>{tr("Return record", "वापसी का रिकॉर्ड")} · {dateTime(source.at)}</p>
+      {source.reason && <p>{tr("Recorded reason", "दर्ज कारण")} · {source.reason}</p>}
+    </div>;
+  }
+
   return (
     <section className="settlement-subpanel" aria-label="Batch evidence">
-      <h3>Batch evidence</h3>
+      <h3>{tr("Batch evidence", "बैच का साक्ष्य")} · {batch.id}</h3>
       <p className="muted">A label links a photo to a piece. Review the recorded condition and time alongside the return.</p>
       {failed && <p role="alert">Evidence could not be loaded. Refresh and try again.</p>}
-      {worker && panel === "capture" && (
-        <form className="settlement-form" onSubmit={upload}>
-          <h4>Record condition at handover</h4>
-          <div className="action-row">
-            {camera.stream ? (
-              <>
-                <Button type="button" variant="outline" disabled={disabled} onClick={() => void takePhoto()}>Take photo</Button>
-                <Button type="button" variant="outline" onClick={camera.close}>Close camera</Button>
-              </>
-            ) : (
-              <Button type="button" variant="outline" disabled={disabled} onClick={() => void startCamera()}>Start camera</Button>
-            )}
-          </div>
-          {camera.stream && <video ref={camera.video} className="evidence-image" autoPlay playsInline muted aria-label="Live camera preview" />}
-          <div className="detail-grid">
-            <label>Camera
-              <input type="file" capture="environment" accept="image/jpeg,image/png,image/webp"
-                onChange={(event) => setFile(event.target.files?.[0] || null)} />
-            </label>
-            <label>Upload a photo
-              <input type="file" accept="image/jpeg,image/png,image/webp"
-                onChange={(event) => setFile(event.target.files?.[0] || null)} />
-            </label>
-            <label>Piece number (optional)
-              <input name="piece" type="number" min="1" max={batch.quantity} step="1" />
-            </label>
-            <label>Observed condition
-              <select name="condition" required defaultValue="">
-                <option value="" disabled>Choose a condition</option>
-                {Object.entries(conditions).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-              </select>
-            </label>
-            <label>When taken (optional)
-              <input name="captureTime" type="datetime-local" />
-            </label>
-          </div>
-          <label>Material-condition notes <textarea name="notes" maxLength={1000} rows={2} /></label>
-          {preview && <img className="evidence-image" src={preview} alt="Selected photo preview" />}
-          <Button type="submit" disabled={disabled || !file}>Save photo privately</Button>
-        </form>
-      )}
+      {worker && panel === "capture" && <EvidenceCapture batch={batch} workflow={workflow} />}
       {panel === "discrepancies" && data && (
         <div className="settlement-subpanel">
-          <h4>Possible discrepancies</h4>
+          <h4>{tr("Possible discrepancies", "संभावित अंतर")}</h4>
           {!data.discrepancies.length && <p>No earlier labelled photo matched the visible return findings.</p>}
           {data.discrepancies.map((flag) => (
             <article key={flag.label} className="info-note">
               <strong>{flag.label}</strong>
               <p>An earlier record shows {conditions[flag.condition].toLowerCase()} on this piece. The {data.return_status} return lists it as {flag.outcome} for the same condition.</p>
+              {returnSource(flag)}
+              {flag.evidence_ids.map((id) => {
+                const photo = data.evidence.find((candidate) => candidate.id === id);
+                return photo && <figure className="evidence-source" key={id}>
+                  <img className="evidence-image" loading="lazy" src={`/api${base}/${id}/photo`}
+                    alt={`${flag.label} · ${conditions[flag.condition]}`} />
+                  <figcaption>{flag.label} · {conditions[flag.condition]}{photoMetadata(photo)}</figcaption>
+                </figure>;
+              })}
               <div className="action-row">
                 {flag.evidence_ids.map((id, index) => (
                   <Button key={id} variant="outline" disabled={disabled}
@@ -258,6 +128,9 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
                     Open earlier photo {index + 1}
                   </Button>
                 ))}
+                <Button variant="outline" disabled={disabled} onClick={() => void workflow.runBatchAction({ tool: "timeline", batch_ref: batch.id })}>
+                  {tr("Open return timeline", "वापसी की घटनाएँ देखें")}
+                </Button>
                 {worker && !workflow.review && (
                   <Button disabled={disabled} onClick={() => void workflow.runBatchAction({ tool: "private_review", batch_ref: batch.id, piece: flag.piece })}>
                     Review private draft
@@ -277,11 +150,12 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
           ))}
           {worker && !!data.review_drafts.length && (
             <div>
-              <h4>Private review drafts</h4>
+              <h4>{tr("Private review drafts", "निजी समीक्षा के मसौदे")}</h4>
               {data.review_drafts.map((draft) => (
                 <details key={draft.id}>
                   <summary>{draft.flags.map((flag) => flag.label).join(", ")} · {new Date(draft.created_at).toLocaleString()}</summary>
-                  {draft.observations.map((item) => <p key={item.id}>{item.label} · {conditions[item.condition]} · {item.notes}</p>)}
+                  {draft.observations.map((item) => <p key={item.id}>{item.label} · {conditions[item.condition]} · {dateTime(item.recorded_at)}{item.notes && ` · ${item.notes}`}</p>)}
+                  {draft.flags.map((flag) => <div key={flag.label}><strong>{flag.label} · {flag.outcome}</strong>{returnSource(flag)}</div>)}
                 </details>
               ))}
             </div>
@@ -289,9 +163,19 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
         </div>
       )}
       <h4>Recorded photos</h4>
+      {canGroup && <Button type="button" variant="outline" disabled={disabled || chosen.length < 2} onClick={() => void prepareGroup()}>
+        {workflow.speech.language === "hi" ? `चुनी हुई फ़ोटो साझा करने की समीक्षा (${chosen.length})` : `Review selected photos (${chosen.length})`}
+      </Button>}
       {data && !data.evidence.length && <p>No visible photos for this batch.</p>}
       {data?.evidence.map((photo) => (
         <article className="info-note evidence-record" key={photo.id}>
+          {canGroup && photo.visibility === "private" && (
+            <label><input type="checkbox" checked={selected.includes(photo.id)}
+              disabled={disabled || chosen.length >= 20 && !selected.includes(photo.id)} onChange={(event) => {
+                const checked = event.target.checked;
+                setSelected((current) => checked ? [...current, photo.id] : current.filter((id) => id !== photo.id));
+              }} /> {workflow.speech.language === "hi" ? "साझा करने के लिए चुनें" : "Select to share"} {photo.label}</label>
+          )}
           <button className="text-button" aria-expanded={opened === photo.id}
             onClick={() => {
               if (opened === photo.id) setOpened("");
@@ -299,12 +183,14 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
             }}>
             {photo.label || "Unlabelled photo"} · {conditions[photo.condition]}
           </button>
-          {" "}<span className="badge">{photo.visibility}</span>
+          {" "}<span className={`badge ${photo.visibility === "acknowledged" ? "green" : photo.visibility === "private" ? "private" : ""}`}>
+            {photo.visibility === "private" ? tr("Private", "निजी") : photo.visibility === "shared"
+              ? tr("Shared · acknowledgement pending", "साझा · पुष्टि बाकी") : tr("Acknowledged", "पुष्टि हुई")}
+          </span>
           {opened === photo.id && (
             <>
               <img className="evidence-image" src={`/api${base}/${photo.id}/photo`} alt={`${conditions[photo.condition]} recorded on ${photo.label || "an unlabelled piece"}`} />
-              <p>Recorded {new Date(photo.recorded_at).toLocaleString()}{photo.captured_at ? ` · Reported capture ${new Date(photo.captured_at).toLocaleString()}` : ""}</p>
-              {photo.notes && <p>{photo.notes}</p>}
+              {photoMetadata(photo)}
               {!workflow.review && (
                 <div className="action-row">
                   {worker && (
@@ -322,7 +208,7 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
                     <Button disabled={disabled} onClick={() => void prepare(photo, "share")}>Review sharing</Button>
                   )}
                   {!worker && photo.visibility === "shared" && (
-                    <Button disabled={disabled} onClick={() => void prepare(photo, "acknowledge")}>Review acknowledgement</Button>
+                    <Button disabled={disabled} onClick={() => void prepare(photo, "acknowledge")}>{tr("Review evidence acknowledgement", "फ़ोटो देखने की पुष्टि जाँचें")}</Button>
                   )}
                 </div>
               )}

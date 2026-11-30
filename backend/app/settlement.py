@@ -5,10 +5,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 from sqlalchemy import select
 
-from . import domain
+from . import domain, evidence
 from .batch_review import response
 from .guidance import GuidanceError, amount, guide
-from .models import Event, SettlementProposal, uid
+from .models import Event, Evidence, SettlementProposal, User, uid
 from .piece_labels import PieceFinding, piece_label
 from .transactions import digest
 
@@ -20,6 +20,7 @@ class ReturnFields(BaseModel):
     rejected: StrictInt = Field(default=0, ge=0, le=1000000)
     disputed: StrictInt = Field(default=0, ge=0, le=1000000)
     reason: str = Field(default="", max_length=500)
+    rework_instruction: str = Field(default="", max_length=500)
     findings: list[PieceFinding] = Field(default_factory=list, max_length=200)
 
 
@@ -131,6 +132,10 @@ def validate(db, batch, action, data):
             )
         if not findings:
             payload.pop("findings")  # Existing Phase 3 reviews keep their exact hash.
+        if not fields.rework_instruction:
+            payload.pop("rework_instruction")
+        elif not fields.rework:
+            raise GuidanceError(422, "Set a rework count before adding rework instructions.", "दोबारा काम की हिदायत से पहले उसकी गिनती दर्ज करें।")
         return {**payload, "rate_paise": batch.rate_paise}
 
     payments = db.scalars(
@@ -158,39 +163,57 @@ def validate(db, batch, action, data):
     return payload
 
 
-def details_for(payload, kind, language):
+def details_for(payload, kind, language, *, include_terms=False):
     if kind == "payment":
         value = amount(payload["amount_paise"], language)
-        return f"The payment amount is {value}." if language == "en" else f"भुगतान की रकम {value} है।"
+        reference = payload.get("reference") if include_terms else None
+        if language == "en":
+            return f"The payment amount is {value}." + (f" Payment reference: {reference}." if reference else "")
+        return f"भुगतान की रकम {value} है।" + (f" भुगतान का संदर्भ: {reference}।" if reference else "")
     value = amount(payload["accepted"] * payload["rate_paise"], language)
+    reason = payload.get("reason") if include_terms else None
+    rework_instruction = payload.get("rework_instruction") if include_terms else None
+    rate = payload["rate_paise"]
+    amount_text = ""
+    if include_terms:
+        rework, rejected, disputed = (amount(payload.get(key, 0) * rate, language) for key in ("rework", "rejected", "disputed"))
+        amount_text = (
+            f" Rework value is {rework} if accepted later. Rejected value is {rejected}. Disputed value is {disputed}."
+            if language == "en" else f" दोबारा काम बाद में स्वीकार हो तो उसकी रकम {rework} होगी। अस्वीकृत काम की रकम {rejected} है। विवादित रकम {disputed} है।"
+        )
     if language == "en":
         return (
             f"{payload['accepted']} pieces were accepted and {payload['rejected']} were rejected. "
             f"{payload['rework']} pieces need rework and {payload['disputed']} are under dispute. "
-            f"The accepted work is worth {value}."
+            f"The accepted work is worth {value}." + amount_text + (f" Recorded reason: {reason}." if reason else "")
+            + (f" Rework requested: {rework_instruction}." if rework_instruction else "")
         )
     return (
         f"{payload['accepted']} पीस स्वीकार किए गए और {payload['rejected']} पीस अस्वीकार हुए। "
         f"{payload['rework']} पीस दोबारा बनाने हैं और {payload['disputed']} पीस पर विवाद है। "
-        f"स्वीकार किए गए काम की रकम {value} है।"
+        f"स्वीकार किए गए काम की रकम {value} है।" + amount_text + (f" दर्ज कारण: {reason}।" if reason else "")
+        + (f" दोबारा काम: {rework_instruction}।" if rework_instruction else "")
     )
 
 
 def preview(db, batch, review):
     worker_review = review["action"] == "review"
+    if worker_review:
+        question = (
+            ("Did you receive the payment shown on screen?", "क्या स्क्रीन पर दिखाया गया भुगतान आपको मिला?")
+            if review["kind"] == "payment"
+            else ("Do you confirm the accepted pieces shown on screen?", "क्या आप स्क्रीन पर दिखाए गए स्वीकार किए गए पीस की पुष्टि करते हैं?")
+        )
+    else:
+        question = (
+            ("Would you like to send this payment declaration to the worker?", "क्या आप भुगतान की यह जानकारी कामगार को भेजना चाहते हैं?")
+            if review["kind"] == "payment"
+            else ("Would you like to send this return proposal to the worker?", "क्या आप वापसी का यह प्रस्ताव कामगार को भेजना चाहते हैं?")
+        )
     guidance = guide(
-        (
-            "Review the proposal. Send yes if you agree, no to decline it, or cancel to leave it pending."
-            if worker_review
-            else "Check the proposal. Send yes to submit it to the worker, or no to cancel."
-        ),
-        (
-            "प्रस्ताव जाँचें। सहमत हों तो हाँ, असहमत हों तो नहीं, या बाद में फैसला करने के लिए रद्द करें।"
-            if worker_review
-            else "प्रस्ताव जाँचें। कामगार को भेजने के लिए हाँ, या रद्द करने के लिए नहीं भेजें।"
-        ),
+        *question,
         details={
-            lang: details_for(review["payload"], review["kind"], lang)
+            lang: details_for(review["payload"], review["kind"], lang, include_terms=True)
             for lang in ("en", "hi")
         },
     )
@@ -201,7 +224,12 @@ def preview(db, batch, review):
         review={
             "id": review["id"],
             "guidance": guidance,
+            "batch_id": batch.id,
+            "settlement_kind": review["kind"],
             "negative_label": "Decline proposal" if worker_review else None,
+            **({"return_fields": {key: value for key, value in review["payload"].items() if key != "rate_paise"}}
+               if review["action"] == "return" else {}),
+            **({"payment_fields": review["payload"]} if review["action"] == "payment" else {}),
             "findings": [
                 {**item, "label": piece_label(batch.id, item["piece"])}
                 for item in review["payload"].get("findings", [])
@@ -245,6 +273,9 @@ def prepare(
         "snapshot_hash": proposal.snapshot_hash if proposal else digest(payload),
     }
     context.batch_review = review
+    saved = context.voice_context or {}
+    if (saved.get("pending") or {}).get("tool") == "return_review":
+        context.voice_context = {**saved, "pending": None, "question": None, "question_key": None}
     return preview(db, batch, review)
 
 
@@ -308,6 +339,18 @@ def decide(db, actor, context, review_id, decision, request_id):
         )
         db.add(proposal)
         status = "proposed"
+    event_metadata = {}
+    if kind == "return" and status == "proposed":
+        pieces = {item["piece"] for item in payload.get("findings", [])}
+        # The batch lock serializes uploads, relabels, and this return.
+        # Capture their actual ordering even if the host clock changes.
+        associations = db.scalars(select(Evidence).where(
+            Evidence.batch_id == batch.id, Evidence.piece_no.in_(pieces),
+            Evidence.labelled_at.is_not(None),
+        )) if pieces else ()
+        event_metadata["evidence_at_return"] = {
+            photo.id: photo.labelled_at.isoformat() for photo in associations
+        }
     db.add(
         Event(
             batch_id=batch.id,
@@ -315,6 +358,7 @@ def decide(db, actor, context, review_id, decision, request_id):
             type=f"{kind}_{status}",
             payload={
                 **payload,
+                **event_metadata,
                 "proposal_id": proposal.id,
                 "batch_version": batch.version,
                 "snapshot_hash": proposal.snapshot_hash,
@@ -356,11 +400,19 @@ def decide(db, actor, context, review_id, decision, request_id):
 def timeline(db, actor, batch_id):
     batch = domain.get_batch(db, actor, batch_id)
     events = domain.batch_events(db, batch)
+    visible_photos = {photo.id: photo for photo in evidence.visible(db, actor, batch)}
     rows = []
     for event in events:
         payload = event.payload
+        entry = {"type": event.type, "at": event.created_at.isoformat(), "actor": db.get(User, event.actor_id).name}
         if event.type.startswith("issue_") or event.type == "demo_issue":
-            rows.append({"type": event.type, "at": event.created_at.isoformat()})
+            if actor.role == "contractor" and event.type == "issue_recorded" and payload.get("snapshot", {}).get("visibility") == "private":
+                continue
+            rows.append(entry)
+        elif event.type.startswith("evidence_"):
+            snapshots = evidence.history_snapshots(event, visible_photos, actor.role)
+            if snapshots:
+                rows.append({**entry, "photo_labels": [photo["label"] for photo in snapshots]})
         elif event.type.startswith(("return_", "payment_")) or event.type in ("demo_outcome", "demo_payment_confirmed"):
             kind = (
                 "return"
@@ -369,8 +421,7 @@ def timeline(db, actor, batch_id):
             )
             rows.append(
                 {
-                    "type": event.type,
-                    "at": event.created_at.isoformat(),
+                    **entry,
                     "details": {
                         lang: details_for(
                             {
@@ -384,6 +435,7 @@ def timeline(db, actor, batch_id):
                         for lang in ("en", "hi")
                     },
                     "reason": payload.get("reason"),
+                    "rework_instruction": payload.get("rework_instruction"),
                     "findings": [
                         {**item, "label": piece_label(batch.id, item["piece"])}
                         for item in payload.get("findings", [])
@@ -395,7 +447,7 @@ def timeline(db, actor, batch_id):
         "batch": domain.batch_view(db, batch),
         "events": rows,
         "pending": (
-            {"kind": current.kind, "payload": current.payload} if current else None
+            {"kind": current.kind, "payload": current.payload, "at": current.created_at.isoformat()} if current else None
         ),
     }
 
@@ -414,6 +466,11 @@ def rejection_guidance(db, actor, batch_id):
         if entry["type"] in ("return_confirmed", "demo_outcome") and entry["reason"]
     ))
     recorded = " / ".join(reasons)
+    labels = ", ".join(dict.fromkeys(
+        item["label"] for entry in result["events"]
+        if entry["type"] in ("return_confirmed", "demo_outcome")
+        for item in entry["findings"] if item["outcome"] == "rejected"
+    ))
     return guide(
         "I opened the recorded return details.",
         "मैंने दर्ज वापसी का विवरण खोल दिया है।",
@@ -421,10 +478,10 @@ def rejection_guidance(db, actor, batch_id):
             "en": f"{count} pieces were rejected. " + (
                 f"The recorded reason for the return exceptions is: {recorded}."
                 if recorded else "No reason was recorded."
-            ),
+            ) + (f" Recorded piece labels: {labels}." if labels else ""),
             "hi": f"{count} पीस अस्वीकृत हुए। " + (
                 f"वापसी में दर्ज वजह है: {recorded}।" if recorded else "कोई वजह दर्ज नहीं है।"
-            ),
+            ) + (f" दर्ज पीस नंबर: {labels}।" if labels else ""),
         },
     )
 
@@ -466,7 +523,7 @@ def financial_guidance(row, panel):
         "payable_paise": ("The confirmed wages come to {}.", "{} की मज़दूरी पक्की हो चुकी है।"),
         "received_paise": ("The worker has received {}.", "कामगार को {} मिल चुके हैं।"),
         "balance_paise": ("The worker has {} left to receive.", "कामगार को {} मिलने बाकी हैं।"),
-        "rework_paise": ("The work to redo is worth {}.", "दोबारा किए जाने वाले काम की रकम {} है।"),
+        "rework_paise": ("The work to redo has a conditional value of {}.", "दोबारा किए जाने वाले काम की शर्त वाली रकम {} है।"),
         "disputed_paise": ("The amount under dispute is {}.", "{} की रकम पर विवाद है।"),
     }
     return guide(
@@ -491,18 +548,21 @@ def receipt(db, actor, batch_id):
             "साझा करने से पहले भुगतान मिलने की पुष्टि ज़रूरी है।",
         )
     labels = {
-        "en": ("Confirmed payable", "Confirmed received", "Confirmed outstanding"),
-        "hi": ("पुष्टि हुई मज़दूरी", "मिला भुगतान", "पुष्टि हुई बाकी रकम"),
+        "en": ("Confirmed payable", "Confirmed received", "Confirmed outstanding", "Conditional rework", "Disputed", "Rejected"),
+        "hi": ("पुष्टि हुई मज़दूरी", "मिला भुगतान", "पुष्टि हुई बाकी रकम", "शर्त वाला दोबारा काम", "विवादित रकम", "अस्वीकृत काम"),
     }
     return {
         "text": {
             lang: "\n".join(
                 [
                     f"SwarHaq · {batch.id}",
+                    batch.item,
+                    (f"{batch.quantity} pieces at {amount(batch.rate_paise, lang)} each. {row['outcomes']['accepted']} accepted."
+                     if lang == "en" else f"{batch.quantity} पीस, प्रति पीस {amount(batch.rate_paise, lang)}। {row['outcomes']['accepted']} पीस स्वीकृत।"),
                     *[
                         f"{label}: {amount(row[key], lang)}"
                         for label, key in zip(
-                            names, ("payable_paise", "received_paise", "balance_paise")
+                            names, ("payable_paise", "received_paise", "balance_paise", "rework_paise", "disputed_paise", "rejected_paise")
                         )
                     ],
                 ]

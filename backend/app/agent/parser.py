@@ -84,12 +84,18 @@ def normalize(text):
 
 
 def explicit_decision(text):
-    bare = text.strip().strip(" .!?।").casefold()
-    if bare in ("haan", "han", "yes", "हाँ", "हां"):
+    bare = " ".join(text.strip().strip(" .!?।").casefold().split())
+    # A standalone go-ahead only. The graph still checks the current proposal,
+    # its version and readback before applying it.
+    if re.fullmatch(r"(?:(?:isko|ise)[, ]+)?(?:kar|kr) ?(?:do|dijiye|deejiye)", bare) or re.fullmatch(
+        r"(?:(?:इसको|इसे) )?कर ?(?:दो|दीजिए)", bare,
+    ) or bare in ("go ahead", "do it"):
+        return "confirm"
+    if bare in ("haan", "han", "haanji", "hanji", "haan ji", "ji bilkul", "ji kar dijiye", "kar dijiye", "yes", "yes, go ahead", "हाँ", "हां", "हाँ जी", "जी बिल्कुल", "जी कर दीजिए"):
         return "confirm"
     if bare in ("nahi", "nahin", "no", "नहीं", "नही"):
         return "deny"
-    if bare in ("cancel", "radd", "रद्द"):
+    if bare in ("cancel", "radd", "रद्द", "रद्द करो"):
         return "cancel"
     return None
 

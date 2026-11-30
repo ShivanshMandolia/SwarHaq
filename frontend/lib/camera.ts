@@ -1,17 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { captureCameraFrame } from "./camera-frame";
 
 export function useCamera() {
   const video = useRef<HTMLVideoElement>(null);
   const current = useRef<MediaStream | null>(null);
-  const generation = useRef(0);
+  const operation = useRef<AbortController | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
 
   function release() {
-    generation.current++;
+    operation.current?.abort();
+    operation.current = null;
     current.current?.getTracks().forEach((track) => track.stop());
     current.current = null;
+    if (video.current) video.current.srcObject = null;
   }
 
   function close() {
@@ -21,42 +24,38 @@ export function useCamera() {
 
   useEffect(() => release, []);
 
-  useEffect(() => {
-    if (video.current) video.current.srcObject = stream;
-  }, [stream]);
-
   async function open() {
-    if (current.current) return true;
-    const request = ++generation.current;
+    if (current.current?.active && operation.current) return operation.current.signal;
+    close();
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera unavailable");
+    const source = video.current;
+    if (!source) return null;
+    const request = new AbortController();
+    operation.current = request;
     let media;
     try {
       media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
     } catch (error) {
-      if (request !== generation.current) return false;
+      if (request.signal.aborted) return null;
       throw error;
     }
-    if (request !== generation.current) {
+    if (request.signal.aborted) {
       media.getTracks().forEach((track) => track.stop());
-      return false;
+      return null;
     }
     current.current = media;
+    source.srcObject = media;
     setStream(media);
-    return true;
+    return request.signal;
   }
 
   async function capture(): Promise<File | null> {
+    const signal = await open();
     const source = video.current;
-    if (!source || !source.videoWidth || !source.videoHeight) return null;
-    const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 2400 / Math.max(source.videoWidth, source.videoHeight));
-    canvas.width = Math.max(1, Math.round(source.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(source.videoHeight * scale));
-    const draw = canvas.getContext("2d");
-    if (!draw) return null;
-    draw.drawImage(source, 0, 0, canvas.width, canvas.height);
-    const image = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-    return image ? new File([image], "handover.jpg", { type: "image/jpeg" }) : null;
+    if (!signal || !source) return null;
+    const photo = await captureCameraFrame(source, signal);
+    if (!photo && !signal.aborted) throw new Error("Camera frame unavailable");
+    return photo;
   }
 
   return { open, close, capture, video, stream };

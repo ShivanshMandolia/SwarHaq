@@ -42,6 +42,11 @@ def capabilities():
             "status": "Working" if status == "active" else "Configured" if status == "configured" else "Local fallback",
         }
     )
+    entries.extend([
+        {"id": "live_voice", "label": "Live browser microphone and Wispr Flow modes", "phase": 4, "status": "Working"},
+        {"id": "ledger_search", "label": "Dated work, wage and payment search", "phase": 4, "status": "Working"},
+        {"id": "agent_approvals", "label": "Semantic approvals with exact readback", "phase": 4, "status": "Working"},
+    ])
     return {
         "phase": PHASE,
         "ai_status": status,

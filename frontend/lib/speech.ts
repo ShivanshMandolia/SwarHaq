@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Guidance, Language, LocalizedText } from "./guidance";
+import { normalizeForSpeech } from "./speech-normalize";
 import {
   createSpeechPlayer,
   speechRates,
@@ -48,6 +49,8 @@ export function useSpeechGuidance(
   const [playback, setPlayback] = useState<Playback | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const speechActive = useRef(false);
+  const beforePlayback = useRef<(() => void) | null>(null);
+  const latestIsApproval = useRef(false);
   const voiceTurnCue = useRef(false);
   const voicePreferenceSet = useRef(false);
   const diagnosticsOn = useRef(false);
@@ -76,6 +79,7 @@ export function useSpeechGuidance(
     stop("cleared session or screen");
     setFailure(null);
     latest.current = null;
+    latestIsApproval.current = false;
     setMessage(null);
     setPlayback(null);
   }, [stop]);
@@ -85,6 +89,7 @@ export function useSpeechGuidance(
     if (!provider) return;
     providerRef.current = provider;
     player.current ??= createSpeechPlayer(provider, setFailure, (active) => {
+      if (active) beforePlayback.current?.();
       speechActive.current = active;
       setSpeaking(active);
     });
@@ -137,7 +142,7 @@ export function useSpeechGuidance(
     interrupted.current = false;
   }, [actorId, clear]);
 
-  const play = useCallback((guidance: Guidance, privateDetails = false, suppressed = false, builtIn = false) => {
+  const play = useCallback((guidance: Guidance, privateDetails = false, suppressed = false) => {
     const { language, rate, muted, preferBuiltIn } = settings.current;
     const id = ++sequence.current;
     function report(state: PlaybackState, source?: VoiceSource, reason?: string) {
@@ -162,30 +167,28 @@ export function useSpeechGuidance(
         : source?.[language];
       const playback = source && spoken
         ? { ...guidance, [privateDetails ? "details" : "text"]: {
-          ...source, [language]: spoken + (voiceTurnCue.current ? suffix : ""),
+          ...source, [language]: normalizeForSpeech(spoken, language) + (voiceTurnCue.current ? suffix : ""),
         } }
         : guidance;
-      void player.current.play(playback, language, rate, privateDetails, report, builtIn || preferBuiltIn);
+      // Prefer the same local voice for public replies and private readbacks.
+      void player.current.play(playback, language, rate, privateDetails, report, preferBuiltIn, true);
     }
   }, []);
+
+  const playDetails = useCallback((guidance: Guidance) => play(guidance, true), [play]);
 
   const playReply = useCallback((guidance: Guidance, suppressed = false) => {
     const { autoDetails, language } = settings.current;
     const details = guidance.details;
-    if (autoDetails && details?.[language] && providerRef.current?.hasVoice(language, true)) {
-      const instruction = guidance.text[language];
-      const reply = details[language].includes(instruction)
-        ? details[language]
-        : `${details[language]} ${instruction}`;
-      play({ ...guidance, details: { ...details, [language]: reply } }, true, suppressed);
-      return;
-    }
-    play(guidance, false, suppressed);
+    const readDetails = !latestIsApproval.current && autoDetails && Boolean(details?.[language])
+      && providerRef.current?.hasVoice(language, true) === true;
+    play(guidance, readDetails, suppressed);
   }, [play]);
 
-  const announce = useCallback((guidance: Guidance, error = false) => {
+  const announce = useCallback((guidance: Guidance, error = false, display = guidance, awaitingApproval = false) => {
     latest.current = guidance;
-    setMessage({ guidance, error });
+    latestIsApproval.current = awaitingApproval;
+    setMessage({ guidance: display, error });
     playReply(guidance, interrupted.current);
   }, [playReply]);
 
@@ -199,12 +202,12 @@ export function useSpeechGuidance(
     stop("another action began");
   }
 
-  function changeLanguage(value: Language) {
+  function changeLanguage(value: Language, persist = true) {
     stop("language changed");
     setFailure(null);
     settings.current.language = value;
     setLanguage(value);
-    if (actorId) localStorage.setItem(`swarhaq-language-${actorId}`, value);
+    if (actorId && persist) localStorage.setItem(`swarhaq-language-${actorId}`, value);
   }
 
   function changeRate(value: SpeechRate) {
@@ -216,7 +219,7 @@ export function useSpeechGuidance(
       localStorage.setItem(`swarhaq-speech-rate-${actorId}`, String(value));
   }
 
-  function setVoiceMuted(value: boolean, prompt?: Guidance) {
+  function setVoiceMuted(value: boolean, prompt?: Guidance, awaitingApproval = false) {
     voicePreferenceSet.current = true;
     if (settings.current.muted === value && !prompt) return;
     settings.current.muted = value;
@@ -225,7 +228,7 @@ export function useSpeechGuidance(
     else {
       providerRef.current?.prepare?.();
       interrupted.current = false;
-      if (prompt) announce(prompt);
+      if (prompt) announce(prompt, false, prompt, awaitingApproval);
       else playReply(latest.current ?? { text: enabled });
     }
   }
@@ -250,7 +253,7 @@ export function useSpeechGuidance(
     interrupted.current = false;
     settings.current.muted = false;
     setMuted(false);
-    play(testMessage, false, false, true);
+    play(testMessage);
   }
 
   function changeSource(useBuiltIn: boolean) {
@@ -262,15 +265,15 @@ export function useSpeechGuidance(
     if (!settings.current.muted) providerRef.current?.prepare?.();
   }
 
-  function changeAutoDetails(value: boolean) {
+  function changeAutoDetails(value: boolean, stopCurrent = true) {
     settings.current.autoDetails = value;
     setAutoDetails(value);
-    if (!value) stop("private readback turned off");
+    if (!value && stopCurrent) stop("private readback turned off");
   }
 
   function readLatestDetails() {
     if (!latest.current?.details) return false;
-    play(latest.current, true);
+    playDetails(latest.current);
     return true;
   }
 
@@ -285,6 +288,7 @@ export function useSpeechGuidance(
     autoDetails,
     speaking,
     isActive: () => speechActive.current,
+    setBeforePlayback: (pause: (() => void) | null) => { beforePlayback.current = pause; },
     setTurnCue: (enabled: boolean) => { voiceTurnCue.current = enabled; },
     diagnostics,
     hasVoice: available[language],
@@ -302,7 +306,7 @@ export function useSpeechGuidance(
     replay,
     readLatestDetails,
     clear,
-    readDetails: (guidance: Guidance) => play(guidance, true),
+    readDetails: playDetails,
   };
 }
 

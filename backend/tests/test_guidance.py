@@ -14,7 +14,7 @@ def test_hinglish_turn_guides_review_then_announces_only_after_commit(clients):
 
     ready = turn(worker, "due 2026-12-04", incomplete["draft"]).json()
     guidance = ready["guidance"]
-    assert "हाँ" in guidance["text"]["hi"]
+    assert guidance["text"]["hi"] == "क्या आप पुष्टि करना चाहते हैं?"
     assert "25" not in guidance["text"]["en"]
     assert "25 पीस" in guidance["details"]["hi"]
     assert "80 रुपये और 25 पैसे" in guidance["details"]["hi"]

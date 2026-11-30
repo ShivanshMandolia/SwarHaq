@@ -7,14 +7,17 @@ import {
   Volume2,
   X,
   LockKeyhole,
+  Mic,
   Share2,
 } from "lucide-react";
 import { Button } from "./ui/button";
+import { VoiceOrb } from "./voice-orb";
 import { api, money, type Batch, type User } from "@/lib/api";
-import type { Draft, Fields, Workflow } from "@/lib/workflow";
+import type { Draft, Fields, HistoryFilter, Workflow } from "@/lib/workflow";
 import type { Language, LocalizedText } from "@/lib/guidance";
 import { SpeechControls } from "./speech-output";
-import { autoSendDelay, isReviewDecision, stripSpokenSend, wisprFlowDesktop } from "@/lib/voice-input";
+import { autoSendDelay, stripSpokenSend, wisprFlowDesktop } from "@/lib/voice-input";
+import { useLiveVoice } from "@/lib/live-voice";
 
 const fieldCorrections: Record<string, LocalizedText> = {
   batch_id: {
@@ -269,7 +272,8 @@ export function DraftReview({
   if (["committed", "cancelled"].includes(draft.status)) return null;
   return (
     <section
-      className="panel draft-panel"
+      id="draft-review"
+      className="panel draft-panel frosted-review"
       aria-labelledby="draft-heading"
       lang={speech.language}
     >
@@ -356,7 +360,7 @@ export function DraftReview({
           <Button
             variant="outline"
             disabled={speech.muted || workflow.busy}
-            onClick={() => speech.readDetails(draft.guidance)}
+            onClick={() => workflow.readDraftDetails(draft)}
           >
             <Volume2 size={17} />
             {hi ? "विवरण सुनें" : "Read details aloud"}
@@ -475,23 +479,90 @@ export function BatchActions({
   return null;
 }
 
+const historyMetrics = [
+  ["all", "Work and money", "काम और पैसे"],
+  ["issued", "Work received", "मिला काम"],
+  ["returned", "Returns", "लौटाया काम"],
+  ["accepted", "Confirmed earnings", "पक्की मज़दूरी"],
+  ["received", "Payments received", "मिला भुगतान"],
+  ["due", "Current unpaid wages", "अभी बाकी मज़दूरी"],
+  ["pending", "Pending acknowledgements", "बाकी पुष्टि"],
+  ["rates", "Acknowledged rates", "पुष्टि हुई दरें"],
+  ["peak", "Busiest issue days", "सबसे ज़्यादा काम वाले दिन"],
+  ["active", "Open batches", "खुले बैच"],
+  ["next_due", "Earliest deadline", "सबसे पहली तारीख"],
+  ["remaining", "Open work and rework pieces", "खुला काम और दोबारा करने के पीस"],
+  ["latest_rate", "Latest acknowledged rate", "पिछली पुष्टि वाली दर"],
+  ["payment_sources", "Receipts by contractor", "ठेकेदार के हिसाब से भुगतान"],
+  ["rework", "Conditional rework value", "दोबारा काम की शर्त वाली रकम"],
+  ["rejected", "Confirmed rejected pieces", "पुष्टि हुए अस्वीकृत पीस"],
+] as const;
+
+export function WorkHistory({ workflow, role }: { workflow: Workflow; role: User["role"] }) {
+  const [metric, setMetric] = useState<HistoryFilter["metric"]>("all");
+  const hi = workflow.speech.language === "hi";
+  const dated = !["due", "pending", "active", "next_due", "remaining", "rework"].includes(metric);
+  return (
+    <details className="panel" lang={workflow.speech.language}>
+      <summary>{hi ? "काम और भुगतान खोजें" : "Search work and payments"}</summary>
+      <form className="settlement-form" onSubmit={(event) => {
+        event.preventDefault();
+        const entries = new FormData(event.currentTarget);
+        const field = (name: string) => String(entries.get(name) ?? "").trim() || undefined;
+        void workflow.searchHistory({
+          metric, start: field("start"), end: field("end"), item: field("item"), contractor: field("contractor"), worker: field("worker"),
+          status: field("status") as HistoryFilter["status"],
+        });
+      }}>
+        <label>{hi ? "क्या देखें?" : "Show"}
+          <select value={metric} onChange={(event) => setMetric(event.target.value as HistoryFilter["metric"])}>
+            {historyMetrics.map(([value, en, hindi]) => <option key={value} value={value}>{hi ? hindi : en}</option>)}
+          </select>
+        </label>
+        {dated && <>
+          <label>{hi ? "कब से" : "From"}<input name="start" type="date" /></label>
+          <label>{hi ? "कब तक" : "Through"}<input name="end" type="date" /></label>
+        </>}
+        <label>{role === "worker" ? (hi ? "ठेकेदार" : "Contractor") : (hi ? "कामगार" : "Worker")}
+          <input name={role === "worker" ? "contractor" : "worker"} maxLength={100} />
+        </label>
+        <label>{hi ? "कपड़े का प्रकार" : "Garment"}<input name="item" maxLength={120} /></label>
+        <label>{hi ? "स्थिति" : "Status"}
+          <select name="status">
+            <option value="">{hi ? "कोई भी" : "Any"}</option>
+            {role === "worker" && <option value="private">{hi ? "निजी" : "Private"}</option>}
+            <option value="shared">{hi ? "साझा" : "Shared"}</option>
+            <option value="pending">{hi ? "पुष्टि बाकी" : "Pending acknowledgement"}</option>
+            <option value="acknowledged">{hi ? "पुष्टि हुई" : "Acknowledged"}</option>
+            <option value="declined">{hi ? "अस्वीकृत" : "Declined"}</option>
+          </select>
+        </label>
+        <Button type="submit" disabled={workflow.busy || !workflow.thread}>{hi ? "खोजें" : "Search"}</Button>
+      </form>
+    </details>
+  );
+}
+
 export function Composer({
   workflow,
   aiStatus,
   role,
   diagnosticsEnabled,
+  featured = false,
 }: {
   workflow: Workflow;
   aiStatus: string;
   role: User["role"];
   diagnosticsEnabled: boolean;
+  featured?: boolean;
 }) {
   const container = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   const languageChoice = useRef<HTMLButtonElement>(null);
   const autoSendTimer = useRef<number | null>(null);
-  const [voiceMode, setVoiceMode] = useState(false);
+  const [mode, setMode] = useState<"manual" | "wispr" | "live">("manual");
+  const voiceMode = mode === "wispr";
   const [choosingLanguage, setChoosingLanguage] = useState(false);
   const [autoSend, setAutoSend] = useState(true);
   const [pendingSend, setPendingSend] = useState(false);
@@ -499,6 +570,48 @@ export function Composer({
   const hi = speech.language === "hi";
   const waiting = workflow.busy || workflow.clientBusy || !workflow.thread;
   const locked = voiceMode && (waiting || speech.speaking);
+  const live = useLiveVoice({
+    active: mode === "live",
+    language: speech.language,
+    busy: waiting,
+    speaking: speech.speaking,
+    wantsTurn: workflow.acceptsVoiceTurn,
+    send: (text) => workflow.send(text, "live"),
+    onFailure: (reason) => {
+      const text = reason === "not-allowed" || reason === "service-not-allowed"
+        ? { en: "Microphone permission was blocked. Allow it in your browser and restart Live Voice, or use Wispr Flow or typing.", hi: "माइक की अनुमति नहीं मिली। ब्राउज़र में अनुमति देकर फिर शुरू करें, या Wispr Flow या लिखकर पूछें।" }
+        : { en: "The browser microphone stopped. Start Live Voice again, or continue with Wispr Flow or typing.", hi: "ब्राउज़र का माइक रुक गया। लाइव बातचीत फिर शुरू करें, या Wispr Flow या लिखकर पूछें।" };
+      speech.announce({ text }, true);
+    },
+  });
+  const requestedEnd = useRef(workflow.voiceEnded);
+  useEffect(() => {
+    speech.setBeforePlayback(mode === "live" ? live.pause : null);
+    return () => speech.setBeforePlayback(null);
+  }, [mode]);
+  useEffect(() => {
+    if (requestedEnd.current !== workflow.voiceEnded) {
+      requestedEnd.current = workflow.voiceEnded;
+      live.stop();
+      setMode("manual");
+      speech.setTurnCue(false);
+      speech.changeAutoDetails(false, false);
+    }
+  }, [workflow.voiceEnded]);
+  useEffect(() => {
+    const stop = () => live.stop();
+    window.addEventListener("pagehide", stop);
+    return () => window.removeEventListener("pagehide", stop);
+  }, []);
+  const liveLabels: Record<string, LocalizedText> = {
+    idle: { en: "Opening the microphone…", hi: "माइक खुल रहा है…" },
+    listening: { en: "Listening. Speak when you’re ready.", hi: "मैं सुन रही हूँ। तैयार हों तो बोलें।" },
+    processing: { en: "Working on your request…", hi: "आपके अनुरोध पर काम हो रहा है…" },
+    speaking: { en: "Agent speaking…", hi: "सहायक बोल रही है…" },
+    paused: { en: "Microphone paused.", hi: "माइक अभी रुका है।" },
+    error: { en: "Microphone unavailable. Stop and start again to retry.", hi: "माइक उपलब्ध नहीं है। दोबारा कोशिश के लिए सत्र बंद करके फिर शुरू करें।" },
+    ended: { en: "Live Voice ended.", hi: "लाइव बातचीत खत्म हुई।" },
+  };
   const status: Record<string, LocalizedText> = {
     active: { en: "Gemini active", hi: "Gemini सक्रिय" },
     configured: { en: "Gemini configured · awaiting first turn", hi: "Gemini कॉन्फ़िगर है · पहला संदेश बाकी" },
@@ -548,38 +661,40 @@ export function Composer({
     setPendingSend(false);
   }
 
-  function toggleVoiceMode() {
-    if (voiceMode) {
-      cancelAutoSend();
-      setVoiceMode(false);
-      setAutoSend(true);
-      speech.setTurnCue(false);
-      speech.setVoiceMuted(true);
-    } else {
-      setChoosingLanguage(!choosingLanguage);
-    }
+  function endVoice() {
+    live.stop();
+    cancelAutoSend();
+    setMode("manual");
+    setChoosingLanguage(false);
+    speech.setTurnCue(false);
+    speech.changeAutoDetails(false);
+    speech.setVoiceMuted(true);
   }
 
-  function startVoice(language: Language) {
-    speech.changeLanguage(language);
+  function startVoice(next: "live" | "wispr", language: Language | "auto") {
+    workflow.changeLanguagePreference(language);
     setChoosingLanguage(false);
-    setVoiceMode(true);
-    field.current?.focus({ preventScroll: true });
-    speech.setTurnCue(true);
-    speech.setVoiceMuted(false, { text: autoSend ? {
-      en: "We’ll speak English. Use Wispr Flow after I finish. Your completed dictation will send automatically.",
-      hi: "हम हिंदी में बात करेंगे। मेरे बोलने के बाद Wispr Flow से बोलें। पूरी कमांड अपने आप भेजी जाएगी।",
+    setMode(next);
+    if (next === "wispr") field.current?.focus({ preventScroll: true });
+    speech.setTurnCue(next === "wispr");
+    const pending = workflow.pendingVoiceReview();
+    if (pending) {
+      speech.setVoiceMuted(false, pending, true);
+      return;
+    }
+    speech.setVoiceMuted(false, { text: next === "live" ? {
+      en: "Hi, I can help you with work, wages or photos. Speak after I finish.",
+      hi: "नमस्ते। मैं काम, मज़दूरी या फ़ोटो का हिसाब बता सकती हूँ। मेरे बोलने के बाद बोलिए।",
     } : {
-      en: "We’ll speak English. Use Wispr Flow after I finish. Press Send to submit the command.",
-      hi: "हम हिंदी में बात करेंगे। मेरे बोलने के बाद Wispr Flow से बोलें। कमांड के लिए भेजें दबाएं।",
+      en: "Use your Wispr Flow shortcut after I finish. Say bhejo at the end if automatic sending is off.",
+      hi: "मेरे बोलने के बाद Wispr Flow शॉर्टकट से बोलिए। अपने आप भेजना बंद हो तो अंत में भेजो कहिए।",
     } });
   }
 
   function submitTurn(turn: string) {
     workflow.setCommand(turn);
-    if (isReviewDecision(turn)) return;
     if (!autoSend) {
-      void workflow.send(turn);
+      void workflow.send(turn, "wispr");
       return;
     }
     setPendingSend(true);
@@ -588,12 +703,12 @@ export function Composer({
       setPendingSend(false);
       const target = field.current;
       if (target && document.activeElement === target && target.value === turn && workflow.acceptsVoiceTurn())
-        void workflow.send(turn, "auto");
+        void workflow.send(turn, "wispr");
     }, autoSendDelay);
   }
   useEffect(() => {
     const composer = container.current;
-    const workspace = composer?.parentElement;
+    const workspace = composer?.closest<HTMLElement>(".workspace");
     if (!composer || !workspace) return;
     const observer = new ResizeObserver(() =>
       workspace.style.setProperty(
@@ -610,24 +725,39 @@ export function Composer({
   return (
     <section
       ref={container}
-      className="composer"
+      className={featured ? "composer composer-featured" : "composer"}
       aria-label={hi ? "बोलकर या लिखकर कमांड दें" : "Voice and text commands"}
     >
+      {featured && (
+        <VoiceOrb state={speech.speaking ? "speaking" : waiting ? "processing" : live.status} />
+      )}
       <div className="composer-heading">
-        <AudioLines size={20} />
-        <strong lang={speech.language}>
-          {hi ? "आवाज़ और लिखित कमांड" : "Voice and text commands"}
-        </strong>
-        <Button ref={startButton} type="button" variant={voiceMode ? "outline" : "default"}
-          onClick={toggleVoiceMode} aria-expanded={choosingLanguage} aria-controls={choosingLanguage ? "voice-language-start" : undefined}
-          className="voice-mode-toggle" lang={speech.language}>
-          <AudioLines size={23} aria-hidden="true" />
-          {voiceMode
-            ? (hi ? "बातचीत खत्म करें" : "End voice conversation")
-            : (hi ? "आवाज़ में बातचीत शुरू करें" : "Start voice conversation")}
-        </Button>
-        <span aria-live="polite">{aiLabel}</span>
+        <span className="composer-title"><AudioLines size={21} aria-hidden="true" />
+          <strong lang={speech.language}>{hi ? "स्वर हक़ से पूछें" : "Ask SwarHaq"}</strong>
+        </span>
+        <span className="composer-provider" data-active={aiStatus === "active"} aria-live="polite">{aiLabel}</span>
+        <div className="composer-actions">
+          {mode === "manual" ? <>
+            <Button ref={startButton} type="button" className="voice-mode-toggle" aria-describedby="live-input-privacy"
+              disabled={!live.available || waiting} onClick={() => startVoice("live", workflow.languagePreference)}>
+              <Mic size={23} aria-hidden="true" />
+              {hi ? "लाइव बातचीत शुरू करें" : "Start live conversation"}
+            </Button>
+            <Button variant="outline" type="button" aria-expanded={choosingLanguage}
+              disabled={waiting} onClick={() => setChoosingLanguage(!choosingLanguage)}>
+              {hi ? "Wispr Flow शुरू करें" : "Wispr Flow"}
+            </Button>
+            {!live.available && <span className="muted">{hi ? "इस ब्राउज़र में लाइव माइक उपलब्ध नहीं है।" : "Live microphone is unavailable in this browser."}</span>}
+          </> : (
+            <Button variant="outline" type="button" onClick={endVoice}>
+              {hi ? "बातचीत खत्म करें" : "End voice conversation"}
+            </Button>
+          )}
+        </div>
       </div>
+      {mode === "manual" && live.available && !choosingLanguage && <p id="live-input-privacy" lang={speech.language}>{hi
+        ? "ब्राउज़र माइक की अनुमति माँग सकता है और आवाज़ पहचानने के लिए ऑनलाइन सेवा इस्तेमाल कर सकता है। SwarHaq ऑडियो रिकॉर्डिंग नहीं रखता।"
+        : "Your browser may request microphone permission and recognize speech online. SwarHaq stores no audio recordings."}</p>}
       {choosingLanguage && (
         <fieldset id="voice-language-start" className="voice-language-start"
           onKeyDown={(event) => {
@@ -637,7 +767,7 @@ export function Composer({
               startButton.current?.focus();
             }
           }}>
-          <legend>English or Hindi? <span lang="hi">अंग्रेज़ी या हिंदी?</span></legend>
+          <legend>{hi ? "जवाब की भाषा" : "Reply language"}</legend>
           <label lang={speech.language}>
             <input type="checkbox" checked={autoSend} onChange={(event) => setAutoSend(event.target.checked)}
               aria-describedby="voice-auto-send-note" />
@@ -648,20 +778,21 @@ export function Composer({
               ? "अपने आप भेजना चालू हो तो Wispr Flow की पूरी पंक्ति भेजी जाएगी। सहेजने के लिए अलग से पुष्टि करें।"
               : "With auto-send on, completed Wispr Flow pastes are sent for the whole conversation."}
           </p>
-          <label lang={speech.language}>
-            <input type="checkbox" checked={speech.autoDetails}
-              onChange={(event) => speech.changeAutoDetails(event.target.checked)} />
-            {hi ? " इस सत्र में निजी विवरण भी अपने आप बोलें" : " Automatically read private details aloud in this session"}
-          </label>
           <div className="voice-language-choices">
-            <Button ref={hi ? undefined : languageChoice} type="button" lang="en" onClick={() => startVoice("en")}>
+            <Button type="button" variant="outline" onClick={() => startVoice("wispr", "auto")}>{hi ? "अपने आप" : "Automatic"}</Button>
+            <Button ref={hi ? undefined : languageChoice} type="button" lang="en" onClick={() => startVoice("wispr", "en")}>
               English
             </Button>
-            <Button ref={hi ? languageChoice : undefined} type="button" lang="hi" onClick={() => startVoice("hi")}>
+            <Button ref={hi ? languageChoice : undefined} type="button" lang="hi" onClick={() => startVoice("wispr", "hi")}>
               हिन्दी
             </Button>
           </div>
         </fieldset>
+      )}
+      {mode === "live" && (
+        <div className="voice-turn" lang={speech.language}>
+          <p role="status">{liveLabels[live.status][speech.language]} {live.interim && <span>{live.interim}</span>}</p>
+        </div>
       )}
       {voiceMode && (
         <p className="voice-turn" role="status" lang={speech.language}>
@@ -669,9 +800,7 @@ export function Composer({
             ? (hi ? "कमांड पर काम हो रहा है…" : "Working on your turn…")
             : speech.speaking
               ? (hi ? "मार्गदर्शन सुनें, फिर बोलें।" : "Agent speaking. Wait before dictating.")
-              : isReviewDecision(workflow.command)
-                ? (hi ? "यह फैसला भेजने के लिए भेजें दबाइए।" : "Press Send to submit this decision.")
-                : (hi ? "अब आपकी बारी है। Wispr Flow शॉर्टकट से बोलें।" : "Your turn. Use your Wispr Flow shortcut.")}
+              : (hi ? "अब आपकी बारी है। Wispr Flow शॉर्टकट से बोलें।" : "Your turn. Use your Wispr Flow shortcut.")}
         </p>
       )}
       <form
@@ -691,17 +820,17 @@ export function Composer({
           <textarea
             id="command"
             ref={field}
-            rows={2}
+            rows={1}
             maxLength={2000}
             aria-describedby="voice-command-help"
             placeholder={
               hi
                 ? role === "worker"
-                  ? "जैसे: असलम ने 25 ब्लाउज़ दिए, दर 80 रुपये, शुक्रवार तक…"
-                  : "जैसे: मेरा हिसाब खोलो…"
+                  ? "मेरी कितनी मज़दूरी बाकी है?"
+                  : "किस भुगतान की पुष्टि बाकी है?"
                 : role === "worker"
-                  ? "Try: Aslam gave 25 blouse, rate 80 rupees, Friday…"
-                  : "Try: show A104, or mera hisaab dikhao…"
+                  ? "How much am I still owed?"
+                  : "Which payments are awaiting confirmation?"
             }
             value={workflow.command}
             onBlur={cancelAutoSend}
@@ -759,6 +888,11 @@ export function Composer({
           </Button>
         </div>
       </form>
+      {!waiting && !speech.speaking && workflow.pendingVoiceReview() && (
+        <p className="voice-approval" role="status" lang={speech.language}>
+          {hi ? "आपकी पुष्टि का इंतज़ार है" : "Awaiting your confirmation"}
+        </p>
+      )}
       {pendingSend && (
         <div className="voice-pending">
           <span role="status">{hi ? "कमांड भेजने वाली है…" : "Sending dictation shortly…"}</span>
@@ -771,12 +905,12 @@ export function Composer({
       <p id="voice-command-help" lang={speech.language}>
         {voiceMode
           ? autoSend
-            ? (hi ? "Wispr Flow में बोलना खत्म करें। सहेजने के लिए पुष्टि का बटन दबाएं।" : "Finish dictation in Wispr Flow. Use the confirmation button to save.")
-            : (hi ? "Wispr Flow से बोलें और भेजें दबाएं। पुष्टि अलग से दें।" : "Dictate with Wispr Flow, then press Send. Confirm in a separate turn.")
+            ? (hi ? "Wispr Flow में बोलना खत्म करें। पुष्टि अलग से बोलें या बटन दबाएं।" : "Finish dictation in Wispr Flow. Confirm in a separate turn, or use the button.")
+            : (hi ? "Wispr Flow में अंत में भेजो कहें या भेजें दबाएं। पुष्टि अलग से दें।" : "End with bhejo or press Send. Confirm in a separate turn.")
           : (hi ? "Wispr Flow से बोलें या टाइप करें। पूरा लिखा हुआ जाँचें, फिर भेजें दबाएं।"
                 : "Dictate with Wispr Flow or type. Review the complete text, then press Send.")}
       </p>
-      <SpeechControls speech={speech} />
+      <SpeechControls speech={speech} languagePreference={workflow.languagePreference} onLanguage={workflow.changeLanguagePreference} />
       {diagnosticsEnabled && (
         <details className="voice-diagnostics">
           <summary>Developer voice diagnostics</summary>
