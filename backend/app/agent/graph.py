@@ -8,7 +8,7 @@ from ..models import Conversation
 from ..schemas import HistoryFilter
 from ..guidance import GuidanceError, amount, guide, navigation_guidance
 from .parser import explicit_decision, parse, normalize
-from . import client_commands, conversation, date_input, evidence_commands, llm, reply, settlement_commands
+from . import assistance, client_commands, conversation, date_input, evidence_commands, llm, reply, settlement_commands
 from .intent import Proposal, allowed_tools
 
 
@@ -77,11 +77,22 @@ def interpret(state):
         and saved.get("question_key") == "history_date"
     ):
         return {"parsed": {}, "intent": "proposal", "proposal": Proposal.model_validate(pending), "provider_status": "explicit"}
-    if bare_decision and turn.reply_language is None and not turn.voice_input:
+    current_review = (context.batch_review or {}).get("id")
+    final_review = bool(current_review and turn.review_id == current_review)
+    ready_draft = bool(active and active.status == "ready" and turn.draft_id == active.id)
+    if bare_decision and (final_review or ready_draft or turn.reply_language is None and not turn.voice_input):
         return {"parsed": {}, "intent": bare_decision, "fields": {}, "provider_status": "explicit"}
+    details_request = client_commands.parse_command(turn.text)
+    if details_request and details_request["type"] == "read_details":
+        return {"parsed": details_request, "intent": "control", "provider_status": "explicit"}
+    local_tour = assistance.local_tour(turn.text, bool(saved.get("tour")))
+    if local_tour and local_tour.tour_step:
+        return {"parsed": {}, "intent": "proposal", "proposal": local_tour, "provider_status": "explicit"}
     if config == "configured":
         proposal, status = llm.interpret(conversation.model_context(db, actor, turn, context, active))
         if proposal:
+            if local_tour and (proposal.tool != "guide_tour" or proposal.tour_step or proposal.question):
+                proposal = local_tour
             proposal = conversation.merge_followup(proposal, context)
             proposal = check_report_date(proposal, turn.text)
             if (
@@ -128,6 +139,8 @@ def interpret(state):
         status = config
     if bare_decision:
         return {"parsed": {}, "intent": bare_decision, "fields": {}, "provider_status": status}
+    if local_tour:
+        return {"parsed": {}, "intent": "proposal", "proposal": local_tour, "provider_status": status}
     bare = normalize(turn.text).strip(" .!?।")
     if bare in ("stop conversation", "stop the conversation", "bas ho gaya", "बस हो गया", "बात बंद करो"):
         return {"parsed": {}, "intent": "proposal", "proposal": Proposal(tool="end_session"), "provider_status": status}

@@ -84,3 +84,35 @@ def test_manual_ledger_query_works_without_gemini(clients):
         result = turn(actor, "search", history_filter={"metric": "all"}, reply_language="en").json()
         assert result["ai_status"] == "explicit"
         assert ("PRIVATE9" in result["history"][0]["batch_ids"]) == visible
+
+
+def test_isko_krdo_and_readback_controls_do_not_depend_on_gemini(clients, monkeypatch):
+    worker, _, _, _ = clients
+    draft = turn(worker, "Aslam 25 blouse rate 80 rupees Friday").json()["draft"]
+
+    def unexpected(_):
+        raise AssertionError("Readback and exact confirmation should be local")
+
+    propose_with(monkeypatch, unexpected)
+    context = {
+        "draft_id": draft["id"], "expected_version": draft["version"], "reply_language": "hi",
+        "voice_input": "live", "auto_submitted": True,
+    }
+    before_readback = turn(worker, "isko krdo", **context).json()
+    assert before_readback["readback_required"]
+    assert worker.get("/batches/A104").status_code == 404
+    detail = turn(worker, "vivaran sunao", **context).json()
+    assert detail["client_action"] == {"type": "read_details"}
+    confirmed = turn(worker, "इसको करदो", heard_review=True, **context).json()
+    assert confirmed["conversation"]["status"] == "operation_completed"
+    assert confirmed["batch"]["id"] == "A104"
+
+
+def test_spoken_go_ahead_cannot_approve_a_stale_version(clients):
+    worker, _, _, _ = clients
+    draft = turn(worker, "Aslam 25 blouse rate 80 rupees Friday").json()["draft"]
+    context = {"draft_id": draft["id"], "expected_version": draft["version"]}
+    turn(worker, "quantity 30", **context)
+    result = turn(worker, "isko kar do", voice_input="wispr", auto_submitted=True, heard_review=True, **context)
+    assert result.status_code == 409
+    assert worker.get("/batches/A104").status_code == 404

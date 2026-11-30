@@ -2,6 +2,8 @@
 
 ## Phase 4.1 conversational agent
 
+- A standalone spoken “isko kar do” confirms the currently reviewed version. Live Voice offers a one-time private readback when automatic private speech is off. The website tour has a role-specific local path when Gemini is unavailable.
+
 - Extended the agent with DB reads for open work, deadlines, prior rates, receipt comparisons, rework, rejected pieces and photo acknowledgement. Help can explain the relevant workflow, clarify its prior answer and guide each role through the appropriate screens.
 - Private details and public replies use local voices. Synthesis failures after playback starts leave replay and text available. The microphone pauses briefly after playback before listening again.
 

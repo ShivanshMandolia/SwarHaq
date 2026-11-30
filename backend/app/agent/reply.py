@@ -90,8 +90,8 @@ def render(state, result):
         text = dict(zip(("en", "hi"), ASK))
         if result.get("readback_required"):
             text = {
-                "en": "I’ll read the proposal again before taking a spoken confirmation. You can also review it on screen and use Confirm.",
-                "hi": "बोलकर पुष्टि लेने से पहले प्रस्ताव फिर सुनाती हूँ। आप स्क्रीन पर देखकर पुष्टि का बटन भी दबा सकते हैं।",
+                "en": "It’s still a draft. Listen to the details before confirming by voice, or review them on screen and use Confirm.",
+                "hi": "अभी मसौदा सहेजा नहीं गया है। बोलकर पुष्टि से पहले विवरण सुनिए, या स्क्रीन पर देखकर पुष्टि का बटन दबाइए।",
             }
     message = guide(text["en"], text["hi"], details=details)
     return ConversationReply(

@@ -122,3 +122,25 @@ def test_rework_rejections_and_previous_rate_use_recorded_facts(clients, monkeyp
     assert rejected["rejected_labels"] == ["A104/04", "A104/09"]
     assert prior["latest_rate"]["rate_paise"] == 8000
     assert worker.get("/batches/A104").json()["received_paise"] == 0
+
+
+def test_site_tour_starts_locally_when_gemini_hits_quota(clients, monkeypatch):
+    worker, contractor, _, _ = clients
+    propose_with(monkeypatch, lambda _: (None, "quota"))
+    for actor, request, next_section in ((worker, "putri qebiste samjhayie", "money"), (contractor, "Puri website samjhayie", "pending")):
+        started = turn(actor, request, reply_language="auto").json()
+        assert started["ai_status"] == "quota"
+        assert started["navigation"] == "work"
+        assert started["conversation"]["language"] == "hi"
+        assert started["tour_active"]
+        advanced = turn(actor, "आगे", reply_language="auto").json()
+        assert advanced["ai_status"] == "explicit"
+        assert advanced["navigation"] == next_section
+
+
+def test_tour_stays_available_when_the_model_mislabels_it(clients, monkeypatch):
+    worker, _, _, _ = clients
+    propose_with(monkeypatch, lambda _: (Proposal(tool="help", help_topic="unavailable"), "active"))
+    result = turn(worker, "पूरी वेबसाइट समझाइए", reply_language="hi").json()
+    assert result["navigation"] == "work"
+    assert result["tour_active"]

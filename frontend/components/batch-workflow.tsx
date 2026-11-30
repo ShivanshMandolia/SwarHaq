@@ -358,7 +358,7 @@ export function DraftReview({
           <Button
             variant="outline"
             disabled={speech.muted || workflow.busy}
-            onClick={() => speech.readDetails(draft.guidance)}
+            onClick={() => workflow.readDraftDetails(draft)}
           >
             <Volume2 size={17} />
             {hi ? "विवरण सुनें" : "Read details aloud"}
@@ -673,6 +673,11 @@ export function Composer({
     setMode(next);
     if (next === "wispr") field.current?.focus({ preventScroll: true });
     speech.setTurnCue(next === "wispr");
+    const pending = workflow.pendingVoiceReview();
+    if (pending) {
+      speech.setVoiceMuted(false, pending, true);
+      return;
+    }
     speech.setVoiceMuted(false, { text: next === "live" ? {
       en: "Hi, I can help you with work, wages or photos. Speak after I finish.",
       hi: "नमस्ते। मैं काम, मज़दूरी या फ़ोटो का हिसाब बता सकती हूँ। मेरे बोलने के बाद बोलिए।",

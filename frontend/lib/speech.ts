@@ -20,6 +20,14 @@ const enabled: LocalizedText = {
   en: "Spoken guidance is on. Use the command field or choose a section in the menu.",
   hi: "बोलकर मार्गदर्शन चालू है। कमांड बॉक्स या मेन्यू से कोई हिस्सा चुनें।",
 };
+const offerApprovalReadback: LocalizedText = {
+  en: "Before confirming by voice, say ‘read details aloud’ to hear the proposal. Then say ‘go ahead’. You can also review it on screen and select Confirm.",
+  hi: "बोलकर पुष्टि करने से पहले ‘विवरण सुनाओ’ कहिए। सुनने के बाद ‘इसको कर दो’ कहिए। आप स्क्रीन पर देखकर पुष्टि का बटन भी दबा सकते हैं।",
+};
+const askAfterReadback: LocalizedText = {
+  en: "If these details are right, say ‘go ahead’ to confirm.",
+  hi: "अगर विवरण सही है, तो पुष्टि करने के लिए ‘इसको कर दो’ कहिए।",
+};
 
 type Diagnostic = { id: number; language: Language; detail: boolean; state: PlaybackState; reason?: string };
 type Playback = { state: PlaybackState; source?: VoiceSource };
@@ -63,6 +71,7 @@ export function useSpeechGuidance(
     error: boolean;
   } | null>(null);
   const latest = useRef<Guidance | null>(null);
+  const latestDisplay = useRef<Guidance | null>(null);
   const player = useRef<ReturnType<typeof createSpeechPlayer> | null>(null);
   const providerRef = useRef<SpeechProvider | null>(null);
   const providerFactory = useRef(createProvider);
@@ -81,6 +90,9 @@ export function useSpeechGuidance(
     stop("cleared session or screen");
     setFailure(null);
     latest.current = null;
+    latestDisplay.current = null;
+    latestRequiresReadback.current = false;
+    privateReadback.current = null;
     setMessage(null);
     setPlayback(null);
   }, [stop]);
@@ -144,13 +156,12 @@ export function useSpeechGuidance(
     interrupted.current = false;
   }, [actorId, clear]);
 
-  const play = useCallback((guidance: Guidance, privateDetails = false, suppressed = false, builtIn = false) => {
+  const play = useCallback((guidance: Guidance, privateDetails = false, suppressed = false, approval: Guidance | null = null) => {
     const { language, rate, muted, preferBuiltIn } = settings.current;
     const id = ++sequence.current;
-    const reply = latest.current;
     function report(state: PlaybackState, source?: VoiceSource, reason?: string) {
       if (sequence.current === id) {
-        if (privateDetails && state === "completed" && reply === latest.current) privateReadback.current = reply;
+        if (approval && state === "completed" && approval === latest.current) privateReadback.current = approval;
         setPlayback((previous) => ({
           state,
           source: state === "submitted" ? undefined : source ?? previous?.source,
@@ -175,19 +186,32 @@ export function useSpeechGuidance(
         } }
         : guidance;
       // Prefer the same local voice for public replies and private readbacks.
-      void player.current.play(playback, language, rate, privateDetails, report, builtIn || preferBuiltIn, true);
+      void player.current.play(playback, language, rate, privateDetails, report, preferBuiltIn, true);
     }
   }, []);
+
+  const playDetails = useCallback((guidance: Guidance, suppressed = false) => {
+    const approval = latestRequiresReadback.current &&
+      (guidance === latest.current || guidance === latestDisplay.current) ? latest.current : null;
+    const details = guidance.details;
+    if (approval && details) {
+      const en = `${details.en} ${askAfterReadback.en}`;
+      const hi = `${details.hi} ${askAfterReadback.hi}`;
+      play({ ...guidance, details: { en, hi } }, true, suppressed, approval);
+    } else {
+      play(guidance, true, suppressed);
+    }
+  }, [play]);
 
   const playReply = useCallback((guidance: Guidance, suppressed = false) => {
     const { autoDetails, language } = settings.current;
     const details = guidance.details;
     if (autoDetails && details?.[language] && providerRef.current?.hasVoice(language, true)) {
-      const instruction = guidance.text[language];
-      const reply = !latestRequiresReadback.current || details[language].includes(instruction)
-        ? details[language]
-        : `${details[language]} ${instruction}`;
-      play({ ...guidance, details: { ...details, [language]: reply } }, true, suppressed);
+      playDetails(guidance, suppressed);
+      return;
+    }
+    if (details?.[language] && latestRequiresReadback.current && !autoDetails) {
+      play({ text: offerApprovalReadback }, false, suppressed);
       return;
     }
     if (details?.[language] && !autoDetails && !settings.current.muted && !suppressed && !offeredReadback.current) {
@@ -202,11 +226,12 @@ export function useSpeechGuidance(
       return;
     }
     play(guidance, false, suppressed);
-  }, [play]);
+  }, [play, playDetails]);
 
   const announce = useCallback((guidance: Guidance, error = false, display = guidance, requiresReadback = false) => {
     privateReadback.current = null;
     latest.current = guidance;
+    latestDisplay.current = display;
     latestRequiresReadback.current = requiresReadback;
     setMessage({ guidance: display, error });
     playReply(guidance, interrupted.current);
@@ -239,7 +264,7 @@ export function useSpeechGuidance(
       localStorage.setItem(`swarhaq-speech-rate-${actorId}`, String(value));
   }
 
-  function setVoiceMuted(value: boolean, prompt?: Guidance) {
+  function setVoiceMuted(value: boolean, prompt?: Guidance, requiresReadback = false) {
     voicePreferenceSet.current = true;
     if (settings.current.muted === value && !prompt) return;
     settings.current.muted = value;
@@ -248,7 +273,7 @@ export function useSpeechGuidance(
     else {
       providerRef.current?.prepare?.();
       interrupted.current = false;
-      if (prompt) announce(prompt);
+      if (prompt) announce(prompt, false, prompt, requiresReadback);
       else playReply(latest.current ?? { text: enabled });
     }
   }
@@ -289,11 +314,13 @@ export function useSpeechGuidance(
     settings.current.autoDetails = value;
     setAutoDetails(value);
     if (!value && stopCurrent) stop("private readback turned off");
+    if (value && latestRequiresReadback.current && latest.current && !settings.current.muted)
+      playDetails(latest.current);
   }
 
   function readLatestDetails() {
     if (!latest.current?.details) return false;
-    play(latest.current, true);
+    playDetails(latest.current);
     return true;
   }
 
@@ -327,7 +354,7 @@ export function useSpeechGuidance(
     replay,
     readLatestDetails,
     clear,
-    readDetails: (guidance: Guidance) => play(guidance, true),
+    readDetails: playDetails,
   };
 }
 

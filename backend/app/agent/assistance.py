@@ -1,8 +1,12 @@
 """Role-appropriate product knowledge and guided navigation."""
 
+import re
+from difflib import get_close_matches
+
 from ..batch_review import response
 from ..guidance import guide
 from .history import TOPICS
+from .intent import Proposal
 
 
 HELP = {
@@ -42,6 +46,32 @@ ROLE_SCREENS = {
     "worker": ("work", "money", "records", "help"),
     "contractor": ("work", "pending", "workers", "help"),
 }
+
+
+def local_tour(text, active):
+    bare = " ".join(text.casefold().strip(" .!?।").split())
+    if active:
+        if bare in ("next", "next section", "aage", "aage badho", "agla hissa", "आगे", "अगला हिस्सा"):
+            return Proposal(tool="guide_tour", tour_step="next")
+        if bare in ("end tour", "stop tour", "sair roko", "सैर रोकें", "सैर रोको"):
+            return Proposal(tool="guide_tour", tour_step="stop")
+    if re.fullmatch(r"(?:please )?(?:website tour|(?:show me around|walk me through) (?:the |this )?(?:(?:whole|entire) )?(?:website|site|app))(?: please)?", bare):
+        return Proposal(tool="guide_tour", detected_language="en")
+    if re.fullmatch(
+        r"(?:मुझे )?(?:पूरी वेबसाइट|पूरा ऐप) (?:समझाइए|समझाएं|समझाओ|दिखाइए|दिखाओ)", bare,
+    ):
+        return Proposal(tool="guide_tour", detected_language="hi")
+    # Only this read-only fallback tolerates misspelled nouns. The request to
+    # explain or show the whole site must still be a separate, complete turn.
+    if match := re.fullmatch(
+        r"(?:mujhe )?([a-z]{4,6}) (web site|[a-z]{3,8}) (?:samjha(?:o|iye|yie|ye)|dikha(?:o|iye)|ghumaiye)", bare,
+    ):
+        whole, site = match.groups()
+        if get_close_matches(whole, ("puri", "poori", "poora", "pura"), n=1, cutoff=0.84) and get_close_matches(
+            site.replace(" ", ""), ("website", "app"), n=1, cutoff=0.71,
+        ):
+            return Proposal(tool="guide_tour", detected_language="hi")
+    return None
 
 
 def read_help(actor, proposal, saved):

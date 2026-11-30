@@ -155,7 +155,7 @@ export function useWorkflow(
           if (!activeRequest.current) {
             setDraft((previous) => previous ?? recovered);
           }
-          if (view === navigation.current) announce(recovered.guidance);
+          if (view === navigation.current) receive({ ...r, guidance: recovered.guidance }, true);
         } else {
           api<Guidance>("/guidance/navigation/work")
             .then((guidance) => {
@@ -205,8 +205,11 @@ export function useWorkflow(
       speech.changeLanguage(result.conversation.language, false);
     const guidance = result.conversation?.speech ?? result.guidance;
     if (guidance) {
-      readback.current = result.confirmation_required ? guidance : null;
-      announce(guidance, false, result.conversation?.reply, result.confirmation_required);
+      const requiresReadback = Boolean(guidance.details && (
+        result.confirmation_required ?? (Boolean(result.review) || result.draft?.status === "ready")
+      ));
+      readback.current = requiresReadback ? guidance : null;
+      announce(guidance, false, result.conversation?.reply, requiresReadback);
     }
   }
 
@@ -318,7 +321,7 @@ export function useWorkflow(
       const current = await api<Draft>(`/drafts/${draft.id}`);
       if (id !== navigation.current) return;
       setDraft(current);
-      announce(current.guidance);
+      receive({ draft: current, guidance: current.guidance, confirmation_required: !review && current.status === "ready" }, true);
     } catch (e) {
       if (id === navigation.current) reportError(e);
     }
@@ -340,6 +343,11 @@ export function useWorkflow(
     clientAction,
     updateClientBusy,
     acceptsVoiceTurn: () => !!thread && !activeRequest.current && !activeClient.current && !speech.isActive(),
+    pendingVoiceReview: () => readback.current,
+    readDraftDetails: (current: Draft) => speech.readDetails(
+      !review && readback.current && current.id === draft?.id && current.version === draft.version
+        ? readback.current : current.guidance,
+    ),
     command,
     setCommand,
     reset,
