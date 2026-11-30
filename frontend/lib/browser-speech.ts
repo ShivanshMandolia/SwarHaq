@@ -39,7 +39,7 @@ export function createBrowserSpeechProvider(
       synth.addEventListener("voiceschanged", listener);
       return () => synth.removeEventListener("voiceschanged", listener);
     },
-    async speak({ text, language, rate, localOnly }, signal) {
+    async speak({ text, language, rate, localOnly }, signal, onStart) {
       if (signal.aborted) return;
       const voice = selectVoice(language, localOnly);
       if (!voice) throw new Error("No suitable voice");
@@ -49,11 +49,26 @@ export function createBrowserSpeechProvider(
       utterance.rate = rate;
 
       await new Promise<void>((resolve, reject) => {
+        let started = false;
+        let timeout = setTimeout(onTimeout, 2200);
+        function onTimeout() {
+          cleanup();
+          synth.cancel();
+          reject(new Error("Speech playback timed out"));
+        }
         function cleanup() {
+          clearTimeout(timeout);
           signal.removeEventListener("abort", onAbort);
+          utterance.onstart = null;
           utterance.onend = null;
           utterance.onerror = null;
         }
+        utterance.onstart = () => {
+          started = true;
+          clearTimeout(timeout);
+          timeout = setTimeout(onTimeout, Math.max(15000, text.length * 180 / rate));
+          onStart?.("browser");
+        };
         function onAbort() {
           cleanup();
           synth.cancel();
@@ -61,11 +76,14 @@ export function createBrowserSpeechProvider(
         }
         utterance.onend = () => {
           cleanup();
-          resolve();
+          if (started) resolve();
+          else reject(new Error("Browser speech ended before starting"));
         };
-        utterance.onerror = () => {
+        utterance.onerror = (event) => {
           cleanup();
-          reject(new Error("Speech playback failed"));
+          reject(event?.error === "not-allowed"
+            ? new DOMException("Speech playback needs a user gesture", "NotAllowedError")
+            : new Error("Speech playback failed"));
         };
         signal.addEventListener("abort", onAbort, { once: true });
         try {

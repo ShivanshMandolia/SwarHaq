@@ -1,6 +1,6 @@
 # Commands
 
-Focus the standard command field, dictate with the external Wispr Flow application, wait for insertion, review and press **Send**. Typing follows the same LangGraph path. Text insertion alone never executes anything. This is a bounded parser, not general conversation.
+Select **Start voice conversation**, opt in to **Automatically send finished dictation** if desired, and choose English or Hindi. Wait for **Your turn**, then dictate `show A104` and finish dictation in Wispr Flow. A trusted single-line paste into the empty voice field sends after a short cancellation window while auto-send is on. Press Escape or edit the command to cancel. Use **Send** for ordinary typing or as a fallback. The optional `bhejo` / `भेजो` marker also works in voice mode.
 
 ## Worker commands without a key
 
@@ -31,7 +31,7 @@ A paused draft must be corrected and read back before `haan` can commit. For a m
 
 Supported item words: blouse, kurta, shirt, embroidery and their documented Hindi equivalents. Digits, Devanagari digits and a small number vocabulary (25/pachis/pachees/पच्चीस, 80/assi/अस्सी, 10/dus/दस, 100/sau/सौ, 19/nineteen/उन्नीस, 20/bees/बीस) are supported. This does not claim unrestricted Hindi language understanding.
 
-Dates: ISO `YYYY-MM-DD`, English weekdays, Friday/shukravar/शुक्रवार, Hindi weekdays, `today`/`आज`, `tomorrow`/`kal`/`कल`. Weekdays mean the nearest such day including today, in Asia/Kolkata. The exact ISO date appears in the readback. Named times like “next week” and ambiguous past dates require the form.
+Dates: try `ikkis June 2027`, `इक्कीस जून २०२७`, `June 21st, 2027`, or ISO `2027-06-21`. You can say the date by itself when asked for the deadline. Include the year for a named calendar date. Weekdays such as Friday/shukravar/शुक्रवार, `today`/`आज` and `tomorrow`/`kal`/`कल` still work in Asia/Kolkata. Weekdays mean the nearest such day including today.
 
 Rates accept at most two decimal rupee digits and become integer paise. Quantities must be positive whole pieces. Zero, negative and out-of-range values are rejected.
 
@@ -69,5 +69,18 @@ Pending drafts are stored in PostgreSQL by actor and thread. The browser stores 
 Use `open my money`, `mera hisaab kholo`, or `मेरा हिसाब खोलो` to open the money view. `open my work`, `open my records`, and `help` guide workers to the corresponding screens. Contractors can say `open issued work`, `open acknowledgements`, or `open workers`. Menu selections also give guidance. A balance query such as `mera hisaab dikhao` returns the balance and offers its details for explicit playback.
 
 Use Language to select English or Hindi. The input still accepts supported Hinglish commands. Turn voice on to hear general prompts. Replay repeats the general prompt and Stop cancels the current playback. To consent to hearing sensitive details, select Read details aloud each time you want them spoken. This uses a matching local voice. Audio starts muted on sign-in. The selected language is remembered per account on the device.
+
+| Task | Command before the spoken Send marker |
+| --- | --- |
+| Change language | `language Hindi`, `language English` |
+| Hear the latest response or consent to private readback | `replay`, `read details aloud` |
+| Return to the prior level | `go back`, `पीछे जाओ` |
+| Open a record or form | `open batch A104`, `open new batch` |
+| Open a camera preview as a worker | `open camera A104` |
+| Capture and privately save after granting permission | `take photo`, then `save photo piece 04 condition stain` |
+| Close the camera and discard its unsaved preview | `close camera` |
+| Prepare sharing after reviewing a receipt | `receipt A104`, then `prepare WhatsApp A104` |
+
+Supported photo conditions are `stain`, `tear`, `defect` and `other`. Omit `piece 04` for an unlabelled photo. Add `notes: ...` for a private handover note. Open the prepared WhatsApp link manually.
 
 The full text stays visible when the browser has no matching voice. Real Wispr Flow insertion and device audio can be checked on a configured device without changing the backend.

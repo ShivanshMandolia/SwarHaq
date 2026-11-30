@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-from . import batch_review, domain
+from . import domain, evidence, evidence_analysis, settlement
 from .auth import (
     COOKIE_SECURE,
     create_session,
@@ -119,7 +119,7 @@ def batch_detail(
 
 # All mutations share the same domain operations and atomic idempotency layer.
 from . import batches as batch_service
-from .agent.graph import process_turn
+from .agent.graph import process_turn, review_module
 from .schemas import (
     CreateDraft,
     UpdateDraft,
@@ -131,6 +131,154 @@ from .schemas import (
 from .transactions import write_once
 from .models import Conversation
 from sqlalchemy.exc import IntegrityError
+from typing import Literal
+from pydantic import StrictInt, ValidationError
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+
+
+class SettlementPreparation(VersionRequest):
+    thread_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    action: Literal["return", "payment", "review"]
+    fields: dict = Field(default_factory=dict)
+
+
+class EvidencePreparation(VersionRequest):
+    thread_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    action: Literal["label", "share", "acknowledge"]
+    piece: StrictInt | None = Field(default=None, gt=0)
+
+
+def conversation(db, actor, thread_id):
+    context = db.get(Conversation, (actor.id, thread_id))
+    if context is None:
+        context = Conversation(actor_id=actor.id, thread_id=thread_id)
+        db.add(context)
+    return context
+
+
+@app.get("/batches/{batch_id}/evidence")
+def batch_evidence(
+    batch_id: str, actor=Depends(current_user), db: Session = Depends(get_db)
+):
+    return evidence_analysis.data(db, actor, batch_id)
+
+
+@app.get("/batches/{batch_id}/evidence/{evidence_id}/photo")
+def batch_photo(
+    batch_id: str,
+    evidence_id: str,
+    actor=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    batch = domain.get_batch(db, actor, batch_id)
+    photo = evidence.get(db, actor, batch, evidence_id)
+    path = evidence.photo_path(photo.id)
+    if not path.is_file():
+        raise GuidanceError(
+            404, "The photo file is unavailable.", "फ़ोटो की फ़ाइल उपलब्ध नहीं है।"
+        )
+    return FileResponse(
+        path, media_type="image/jpeg", headers={"Cache-Control": "no-store"}
+    )
+
+
+@app.post("/batches/{batch_id}/evidence")
+async def upload_photo(
+    batch_id: str,
+    request: Request,
+    actor=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    evidence.worker_only(actor)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > evidence.MAX_UPLOAD:
+            raise evidence.photo_error()
+        body.extend(chunk)
+    try:
+        data = evidence.Upload.model_validate_json(body)
+    except ValidationError:
+        raise GuidanceError(
+            422,
+            "Check the photo, condition, piece label and capture time.",
+            "फ़ोटो, हालत, पीस लेबल और फ़ोटो लेने का समय जाँचें।",
+        ) from None
+    return await run_in_threadpool(evidence.upload, db, actor, batch_id, data)
+
+
+@app.post("/batches/{batch_id}/evidence/{evidence_id}/prepare")
+def prepare_evidence(
+    batch_id: str,
+    evidence_id: str,
+    data: EvidencePreparation,
+    actor=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    return write_once(
+        db,
+        actor,
+        data.request_id,
+        f"prepare_evidence:{batch_id}:{evidence_id}",
+        data.model_dump(),
+        lambda: evidence.prepare(
+            db,
+            actor,
+            conversation(db, actor, data.thread_id),
+            batch_id,
+            evidence_id,
+            data.action,
+            piece=data.piece,
+            expected_version=data.expected_version,
+        ),
+    )
+
+
+@app.get("/batches/{batch_id}/timeline")
+def batch_timeline(
+    batch_id: str, actor=Depends(current_user), db: Session = Depends(get_db)
+):
+    result = settlement.timeline(db, actor, batch_id)
+    return {
+        **result,
+        "guidance": settlement.financial_guidance(result["batch"], "timeline"),
+    }
+
+
+@app.get("/batches/{batch_id}/receipt")
+def batch_receipt(
+    batch_id: str, actor=Depends(current_user), db: Session = Depends(get_db)
+):
+    return settlement.receipt(db, actor, batch_id)
+
+
+@app.post("/batches/{batch_id}/settlement/prepare")
+def prepare_settlement(
+    batch_id: str,
+    data: SettlementPreparation,
+    actor=Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    def operation():
+        context = conversation(db, actor, data.thread_id)
+        return settlement.prepare(
+            db,
+            actor,
+            context,
+            batch_id,
+            data.action,
+            data.fields,
+            data.expected_version,
+        )
+
+    return write_once(
+        db,
+        actor,
+        data.request_id,
+        f"prepare_settlement:{batch_id}",
+        data.model_dump(),
+        operation,
+    )
 
 
 @app.exception_handler(IntegrityError)
@@ -361,7 +509,7 @@ def thread_read(
             else None
         ),
         **(
-            batch_review.recover(db, actor, context.batch_review)
+            review_module(context.batch_review).recover(db, actor, context.batch_review)
             if context and context.batch_review
             else {}
         ),

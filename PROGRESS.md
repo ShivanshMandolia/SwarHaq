@@ -41,5 +41,46 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - Final SpeechOutput check added slow, normal and fast speeds and separated the browser adapter from the provider-independent player. All five speech tests and TypeScript passed. The production Docker build passed. In the browser, Hindi and slow speed survived a reload, with voice muted and the Hindi text fallback visible.
 - Phase 2 workflow audit added Wispr Flow command support for sharing a saved private batch and for the assigned contractor's acknowledgement or decline. A separate confirmation is bound to the reviewed actor, thread, version and snapshot. All 28 PostgreSQL tests passed. The no-key Docker build and smoke test passed. The browser verified private creation, sharing with review recovery after reload, and a separate contractor acknowledgement in Hindi using typed text in the Wispr Flow command field. Real dictation and audible Hindi playback remain device checks. The roadmap order and phase numbers were preserved.
 
-## Phases 3–11 — Pending
-No future write workflows implemented.
+## Phase 3 — complete
+
+- Contractor proposes one complete return with accepted, rework, rejected and disputed counts. The worker's separate decision on that exact proposal establishes accepted wages. Rework, rejected and disputed values stay separate.
+- A contractor records a single-batch payment with a reference. The worker independently confirms receipt. The confirmed balance uses only confirmed return and receipt events in integer paise. The timeline explains each event and the receipt preview requires review before offering WhatsApp.
+- No-key production Compose build and migration from revision `002b`: passed. The HTTP rehearsal against the migrated database verified A104 at 25 × ₹80, with ₹1,520 payable, ₹320 rework and ₹160 disputed. The confirmed receipt brought outstanding wages to ₹0. Incorrect quantities, unauthorized action, duplicate confirmation and reference, and B205 isolation were checked.
+- PostgreSQL regression: 30 passed. SQLite regression: 28 passed, 2 PostgreSQL-only checks skipped. TypeScript, HTTP smoke and all five speech engine tests passed.
+
+## Phase 4 — complete
+
+- Worker-controlled photos and handover notes, optional stable piece labels, versioned sharing, and independent contractor acknowledgement. Private images and drafts are filtered server-side. Compare earlier labelled conditions, rates and repeated rejection reasons. Evidence leaves the wage ledger unchanged.
+- Clean staged-source Compose build started all three services on port 3000 without `.env` or an API key. Alembic reported `004 (head)`. HTTP smoke and both the Phase 2 and Phase 4 scripts passed against this stack.
+- The MVP rehearsal issued A104, acknowledged terms, uploaded handover evidence for pieces 04 and 09, proposed the matching rejection, displayed both possible discrepancies, confirmed ₹1,520 payable, recorded a separate receipt, and showed ₹0 outstanding. It kept the ₹320 rework and ₹160 rejected values separate. The worker's full view and contractor's selectively shared view had the same confirmed ledger.
+- After full container recreation with both data volumes kept, the read-only rehearsal recovered the JPEG bytes, role permissions, discrepancy links, private draft and confirmed receipt.
+- PostgreSQL regression: 34 passed. SQLite regression: 32 passed, 2 PostgreSQL-only checks skipped. TypeScript, production Next.js, and all five speech-engine tests passed.
+- Two independent browser sign-ins verified the worker and contractor photo views, a fictional private file upload, a Hinglish command and Hindi text fallback, financial timeline, and the consent-gated `wa.me` URL with a receipt preview. The test stopped at the link. Real Wispr Flow dictation, audible playback in both languages and physical camera capture remain device checks. Gemini stayed disabled for the rehearsal.
+
+## Phase 4.1 — Voice-first experience
+
+- The persistent composer focuses the command field when voice mode starts and between turns. It pauses browser input while speech or a request is active. A trusted paste with the terminal `bhejo` or `भेजो` marker can submit in voice mode. Keyboard text, unmarked inserts and multiline pastes stay unsubmitted. Manual Send uses the same LangGraph turn and approval checks.
+- New deterministic commands cover Back, language, replay, consented readback, camera opening, capture and private save, and receipt preparation. Camera permission, the external Wispr Flow shortcut and external WhatsApp sending remain user steps. The manually controlled forms and file upload remain available.
+- Clean no-key Docker startup, TypeScript, the HTTP smoke test and the Phase 2 and Phase 4 HTTP rehearsals passed. PostgreSQL regression passed all 37 tests. The SQLite run passed 35 and skipped two PostgreSQL concurrency checks. All nine voice-input and speech unit tests passed, including the marker rules, local-only details, and playback lifecycle.
+- The in-app browser verified focus restoration, inert typing and unmarked insertion, manual Send, Hindi language selection and visible fallback, camera correction without a frame, Back, and receipt preparation before a manual WhatsApp link. The browser clipboard bridge did not exercise the trusted native paste path. Windows Chrome automation ended before establishing a test session. The user deferred live Wispr Flow, audible playback and physical camera checks to the device.
+- The developer diagnostics are off by default. They show recent speech submissions, starts, completions, stops, errors and unavailable voices without including transcripts or guidance text.
+
+### Phase 4.1 spoken reply repair
+
+- Playback diagnostics reproduced a reply being cancelled before start when the voice provider's UI effect was torn down. Playback now survives listener reattachment. Ordinary typing can continue while a reply finishes.
+- Added same-language on-device Hindi and English synthesis as a fallback for missing browser voices or playback failure. Test voice exercises the built-in path. Private readback can be requested per reply or explicitly enabled for the current session.
+- The production browser reported started and completed playback for a Hindi and an English sample, a Hindi command reply, and a consented English financial readback. Both built-in voices generated non-silent audio samples. Physical speaker output could not be confirmed from the test session. TypeScript, the production Docker build, the same-origin smoke test and all 13 frontend speech and input tests passed.
+
+### Phase 4.1 voice conversation setup
+
+- The larger Start voice conversation button asks for Hindi or English. Reply language is held until the user changes it. The command field receives focus after the opening prompt.
+- Opt-in auto-send accepts trusted single-line paste into the empty, ready voice field. It waits 1.2 seconds, allowing cancellation, and preserves the same separate confirmation and backend checks. Typing and insertions the browser does not expose as native paste stay manual.
+- The production build, smoke test, TypeScript, all 15 frontend tests and all 37 PostgreSQL tests passed. The browser verified both language choices, restored focus, retained manual Send and reset auto-send between conversations. The browser automation did not reproduce Wispr Flow's native paste event, so the desktop finish control needs a live check.
+
+### Phase 4.1 contextual deadline replies
+
+- `ikkis June 2027` and `इक्कीस जून २०२७` now answer the deadline question without a model call. Invalid, incomplete or ambiguous dates get a targeted clarification and leave the draft unchanged.
+- The optional Gemini prompt interprets short Hindi, Hinglish and English replies using the question's field name. Tests use mocked provider replies. Existing draft and approval checks stay in place.
+- The local API was rebuilt and passed the smoke test. All 42 PostgreSQL tests passed, including deadline corrections and contextual model isolation.
+
+## Phases 5–11 — Pending

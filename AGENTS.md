@@ -1,6 +1,6 @@
 # SwarHaq developer instructions
 
-Implement only the phases assigned by the user. Current scope: Phases 1–2; next developer: Phases 3–4. Read PROJECT_SPEC.md, ROADMAP.md, PROGRESS.md and HANDOVER.md before changing the app.
+Implement only the phases assigned by the user. This checkpoint ends at Phase 4.1. Begin Phase 5 only when the user assigns it. Read PROJECT_SPEC.md, ROADMAP.md, PROGRESS.md and HANDOVER.md before changing the app.
 
 - One authoritative PostgreSQL database. SQLAlchemy and Alembic; no hosted dependency for startup.
 - Keep `docker compose up --build` working without `.env` or secrets, on port 3000, with services web/api/db.
@@ -8,11 +8,12 @@ Implement only the phases assigned by the user. Current scope: Phases 1–2; nex
 - Private worker records must never appear in contractor responses, including aggregates and errors.
 - Store money as integer paise. Potential value is not earned wages. Later operations use the same deterministic domain layer as commands.
 - All writes validate actors, exact versions and idempotency. Business history is append-only.
-- From Phase 2 onward, every implemented workflow must accept Wispr Flow input through the standard command textarea and provide guidance through the shared multilingual `SpeechOutput` module. Submit only on explicit Send. Preserve a typed path and the same validation, authorization and confirmation rules for voice and UI actions.
+- From Phase 2 onward, every implemented workflow must accept Wispr Flow Desktop input through the standard command textarea and use the shared multilingual `SpeechOutput` module. Ask for Hindi or English when starting a voice conversation. Phase 4.1 permits explicit Send, a deliberate terminal `bhejo` / `भेजो` marker in voice mode, or session-scoped opt-in auto-send for a trusted, single-line paste into the empty voice field. Ordinary typing stays unsubmitted. Keep the same validation, authorization and separate confirmation for voice and UI actions.
+- Use Wispr Flow Desktop as the sole STT source for this checkpoint. Do not treat paste events as authenticated evidence of their source. Auto-send must be disclosed before opt-in and cancel on edit, blur, Escape, conversation end or sign-out. Execute only allowlisted frontend actions from validated turns. Browser camera access is video-only and requires permission. Keep external WhatsApp opening and sending under direct user control.
 - Return validated Hindi and English `guidance` for clarification, navigation, confirmation, corrections, errors and operation summaries. Display and speak the user's persisted language regardless of input language, including Hinglish. Introduce additional languages in Phase 10. Keep the original phase numbering, development sequence and roadmap requirements.
-- Keep browser SpeechSynthesis as the default TTS provider. Detect language voices dynamically, show text when no suitable voice is available, and keep replay, mute, stop, and speed controls. Put sensitive data in the consent-gated details field and keep one active utterance. Any future provider, including Sarvam AI, plugs into `SpeechProvider` as an optional adapter and honors the local-only requirement for sensitive details. Default startup and speech must need no API key.
+- Keep browser SpeechSynthesis as the default TTS provider, with the built-in on-device Hindi and English fallback. Keep text, replay, mute, stop and speed controls. Sensitive details require a playback request or explicit consent for the current signed-in session and must stay on-device. Keep one active utterance. Future providers plug into `SpeechProvider` and honor local-only requests. Default startup and speech must need no API key.
 - LLM output is untrusted field extraction, never authority to approve, calculate balances or execute SQL.
 - No real data or credentials in Git. Optional keys belong in ignored `.env` files.
 - Mark unbuilt features Pending with their phase in the centralized capability registry.
 - Test and record each phase before advancing, including voice commands, shared speech guidance, and typed or button paths. Separate phase commits and tags. Preserve remote history; never force-push.
-- The user has explicitly authorized pushing the completed Phases 1–2 to https://github.com/ShivanshMandolia/SwarHaq.git.
+- Ask before publishing Phases 3–4 to https://github.com/ShivanshMandolia/SwarHaq.git.

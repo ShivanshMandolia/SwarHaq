@@ -73,6 +73,23 @@ class Event(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class SettlementProposal(Base):
+    __tablename__ = "settlement_proposals"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    batch_id: Mapped[str] = mapped_column(ForeignKey("batches.id"), index=True)
+    proposer_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(12))
+    payload: Mapped[dict] = mapped_column(JSON)
+    snapshot_hash: Mapped[str] = mapped_column(String(64))
+    batch_version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        CheckConstraint("kind IN ('return','payment')"),
+        CheckConstraint("status IN ('pending','confirmed','declined')"),
+    )
+
+
 class Draft(Base):
     __tablename__ = "drafts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -84,6 +101,34 @@ class Draft(Base):
         ForeignKey("batches.id"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Evidence(Base):
+    __tablename__ = "evidence"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    batch_id: Mapped[str] = mapped_column(ForeignKey("batches.id"), index=True)
+    uploader_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    piece_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    condition: Mapped[str] = mapped_column(String(16))
+    notes: Mapped[str] = mapped_column(String(1000))
+    photo_sha256: Mapped[str] = mapped_column(String(64))
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    labelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    visibility: Mapped[str] = mapped_column(String(16), default="private")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    __table_args__ = (CheckConstraint("visibility IN ('private','shared','acknowledged')"),)
+
+
+class DisputeReview(Base):
+    __tablename__ = "dispute_reviews"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    batch_id: Mapped[str] = mapped_column(ForeignKey("batches.id"), index=True)
+    worker_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    snapshot_hash: Mapped[str] = mapped_column(String(64))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("batch_id", "snapshot_hash"),)
 
 
 class Conversation(Base):

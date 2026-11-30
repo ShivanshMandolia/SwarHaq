@@ -27,6 +27,8 @@ import {
 } from "@/components/batch-workflow";
 import { useWorkflow } from "@/lib/workflow";
 import { SpeechMessage } from "@/components/speech-output";
+import { SettlementPanel } from "@/components/settlement-panel";
+import { EvidencePanel, conditions } from "@/components/evidence-panel";
 import {
   api,
   money,
@@ -48,18 +50,51 @@ export default function Home() {
     [email, setEmail] = useState("worker@swarhaq.demo"),
     [password, setPassword] = useState("WorkerDemo123!");
   const [showNew, setShowNew] = useState(false);
+  const [panel, setPanel] = useState("settlement");
+  const [evidenceRevision, setEvidenceRevision] = useState(0);
+  const [focusPhoto, setFocusPhoto] = useState("");
   const workflow = useWorkflow(
     user,
     refresh,
-    (batch) => {
+    (batch, nextPanel, evidenceId) => {
       setSelected(batch);
+      setPanel(nextPanel || "settlement");
+      setFocusPhoto(evidenceId || "");
+      setEvidenceRevision((current) => current + 1);
       setTab("work");
       setShowNew(false);
     },
     showSection,
+    caps?.voice_diagnostics === true,
   );
 
+  useEffect(() => {
+    const action = workflow.clientAction?.action.type;
+    if (!workflow.busy && (!selected || panel !== "capture") &&
+        (action === "camera_capture" || action === "camera_close" || action === "photo_save")) {
+      workflow.speech.announce({ text: {
+        en: "Start with open camera and the batch ID. You can also open the evidence form.",
+        hi: "पहले कैमरा खोलो और बैच नंबर कहें। आप साक्ष्य फ़ॉर्म भी खोल सकते हैं।",
+      } }, true);
+    }
+  }, [workflow.clientAction, workflow.busy, selected?.id, panel]);
+
   function showSection(section: string) {
+    if (section === "back") {
+      if (showNew) setShowNew(false);
+      else if (selected && panel !== "settlement") setPanel("settlement");
+      else if (selected) setSelected(null);
+      else setTab("work");
+      return;
+    }
+    if (section === "new") {
+      if (user?.role === "worker") {
+        setSelected(null);
+        setTab("work");
+        setShowNew(true);
+      }
+      return;
+    }
     setTab(section);
     setSelected(null);
     setShowNew(false);
@@ -68,6 +103,7 @@ export default function Home() {
   async function refresh() {
     const current = await api<Dashboard>("/dashboard");
     setData(current);
+    setEvidenceRevision((value) => value + 1);
     setSelected((previous) =>
       previous
         ? current.batches.find((b) => b.id === previous.id) || null
@@ -403,6 +439,9 @@ export default function Home() {
                   message={{ guidance: workflow.review.guidance, error: false }}
                 />
               )}
+              {workflow.review.findings?.map((item) => (
+                <p key={item.label}>{item.label} · {item.outcome} · {conditions[item.condition as keyof typeof conditions]}</p>
+              ))}
               <div className="action-row">
                 <Button
                   disabled={workflow.busy || !workflow.review.guidance.details}
@@ -417,10 +456,15 @@ export default function Home() {
                   disabled={workflow.busy}
                   onClick={() => workflow.send("nahi")}
                 >
-                  {workflow.speech.language === "hi"
-                    ? "समीक्षा रद्द करें"
-                    : "Cancel review"}
+                  {workflow.review.negative_label
+                    ? workflow.speech.language === "hi" ? "प्रस्ताव अस्वीकार करें" : workflow.review.negative_label
+                    : workflow.speech.language === "hi" ? "समीक्षा रद्द करें" : "Cancel review"}
                 </Button>
+                {workflow.review.negative_label && (
+                  <Button variant="outline" disabled={workflow.busy} onClick={() => workflow.send("cancel")}>
+                    {workflow.speech.language === "hi" ? "बाद में फैसला करें" : "Decide later"}
+                  </Button>
+                )}
               </div>
             </section>
           )}
@@ -492,13 +536,25 @@ export default function Home() {
               <p>{selected.material_notes || "No material notes added."}</p>
               <p className="info-note">
                 Potential value becomes earned wages only after accepted work is
-                confirmed. Returns and payment entry are Pending · Phase 3.
+                confirmed.
               </p>
               {selected.is_demo && (
                 <p className="muted">
                   Fictional historical example. No real worker or payment is
                   represented.
                 </p>
+              )}
+              <div className="action-row">
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`balance ${selected.id}`)}>Returns and wages</Button>
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`evidence ${selected.id}`)}>Evidence</Button>
+                {worker && <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`capture evidence ${selected.id}`)}>Capture condition</Button>}
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`discrepancies ${selected.id}`)}>Discrepancies and rates</Button>
+              </div>
+              {["evidence", "capture", "discrepancies"].includes(panel) ? (
+                <EvidencePanel key={selected.id} batch={selected} user={user} workflow={workflow}
+                  panel={panel} revision={evidenceRevision} focusPhoto={focusPhoto} />
+              ) : (
+                <SettlementPanel key={selected.id} batch={selected} user={user} workflow={workflow} panel={panel} onPanel={setPanel} />
               )}
               {!workflow.review && (
                 <BatchActions
@@ -573,8 +629,7 @@ export default function Home() {
                         <span className="count">
                           {data?.batches.filter(
                             (b) =>
-                              tab !== "pending" ||
-                              b.acknowledgement === "pending",
+                              tab !== "pending" || b.acknowledgement === "pending",
                           ).length || 0}
                         </span>
                       </h2>
@@ -612,6 +667,8 @@ export default function Home() {
                           key={b.id}
                           onClick={() => {
                             setSelected(b);
+                            setPanel("settlement");
+                            setFocusPhoto("");
                             void workflow.guideScreen("batch");
                           }}
                         >
@@ -677,9 +734,22 @@ export default function Home() {
                   </div>
                   <p className="info-note">
                     These amounts are separate from confirmed payable wages.
-                    Historical seed outcomes are read-only examples. Recording
-                    returns, wages and payments is Pending · Phase 3.
                   </p>
+                  <h3>{worker ? "Open balances and proposals" : "Confirmed dues and pending receipts"}</h3>
+                  <div className="batch-list">
+                    {data?.batches.filter((b) => b.balance_paise > 0 || b.settlement_pending).map((b) => (
+                      <button className="batch-row" key={b.id} onClick={() => {
+                        setSelected(b);
+                        setPanel("settlement");
+                        void workflow.send(`balance ${b.id}`);
+                      }}>
+                        <span className="batch-main"><strong>{b.id} · {b.item}</strong>
+                          {b.settlement_pending && <small>Worker {b.settlement_pending} confirmation pending</small>}
+                        </span>
+                        <span className="batch-value"><strong>{money(b.balance_paise)}</strong><small>confirmed outstanding</small></span>
+                      </button>
+                    ))}
+                  </div>
                 </section>
               )}
               {tab === "workers" && (
@@ -692,19 +762,15 @@ export default function Home() {
                       <span className="muted">Fictional demo account</span>
                     </div>
                   ))}
-                  <h3>Returned work</h3>
-                  <p className="muted">
-                    Return entry and review · Pending · Phase 3
-                  </p>
                 </section>
               )}
               {tab === "help" && (
                 <section className="panel">
                   <h2>A workspace that speaks your language</h2>
                   <p>
-                    Focus the command field. Dictate using your configured Wispr
-                    Flow shortcut, wait for the completed text, then press Send.
-                    You can always type instead.
+                    Start a voice conversation and choose Hindi or English.
+                    If you enable auto-send, finish speaking in Wispr Flow to send
+                    the command. You can also type and press Send.
                   </p>
                   <p>
                     Choose English or Hindi in the voice controls. Turn voice on
@@ -739,13 +805,14 @@ export default function Home() {
           <footer className="content-footer">
             <ShieldCheck size={15} />
             Worker-controlled records. Shared only by choice.
-            <span>Phases {caps?.phase === 2 ? "1–2" : "1"} · SwarHaq</span>
+            <span>Phases {caps && caps.phase > 1 ? `1–${caps.phase}` : "1"} · SwarHaq</span>
           </footer>
         </main>
         <Composer
           workflow={workflow}
           role={user.role}
           aiStatus={caps?.ai_status || "AI enhancement: key not set"}
+          diagnosticsEnabled={caps?.voice_diagnostics === true}
         />
       </div>
     </div>

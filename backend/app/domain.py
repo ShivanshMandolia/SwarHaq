@@ -1,5 +1,5 @@
 from sqlalchemy import select
-from .models import Batch, Event, User
+from .models import Batch, Event, SettlementProposal, User
 from .snapshots import snapshot_for
 from .transactions import digest
 from .guidance import GuidanceError
@@ -17,7 +17,7 @@ def visible_batches(db, actor):
 def get_batch(db, actor, batch_id, lock=False):
     stmt = select(Batch).where(Batch.id == batch_id)
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     batch = db.scalar(stmt)
     if (
         not batch
@@ -31,27 +31,45 @@ def get_batch(db, actor, batch_id, lock=False):
     return batch
 
 
-def projection(db, batch):
-    payable = received = pending = disputed = 0
-    for event in db.scalars(select(Event).where(Event.batch_id == batch.id)):
-        # Only fictional historical seed events exist before Phase 3.
-        if event.type == "demo_outcome":
-            payable += event.payload["accepted"] * batch.rate_paise
-            pending += event.payload["rework"] * batch.rate_paise
-            disputed += event.payload["disputed"] * batch.rate_paise
-        elif event.type == "demo_payment_confirmed":
+def batch_events(db, batch):
+    return list(db.scalars(select(Event).where(Event.batch_id == batch.id).order_by(Event.created_at, Event.id)))
+
+
+OUTCOMES = ("accepted", "rework", "rejected", "disputed")
+
+
+def projection(db, batch, events=None):
+    payable = received = rework = disputed = rejected = 0
+    returned = False
+    counts = dict.fromkeys(OUTCOMES, 0)
+    for event in batch_events(db, batch) if events is None else events:
+        if event.type in ("demo_outcome", "return_confirmed"):
+            returned = True
+            rate = event.payload.get("rate_paise", batch.rate_paise)
+            for key in OUTCOMES:
+                counts[key] += event.payload.get(key, 0)
+            payable += event.payload["accepted"] * rate
+            rework += event.payload["rework"] * rate
+            disputed += event.payload["disputed"] * rate
+            rejected += event.payload.get("rejected", 0) * rate
+        elif event.type in ("demo_payment_confirmed", "payment_confirmed"):
             received += event.payload["amount_paise"]
     return {
         "potential_paise": batch.quantity * batch.rate_paise,
         "payable_paise": payable,
         "received_paise": received,
         "balance_paise": payable - received,
-        "pending_paise": pending,
+        "pending_paise": rework,
+        "rework_paise": rework,
         "disputed_paise": disputed,
+        "rejected_paise": rejected,
+        "outcomes": counts,
+        "return_confirmed": returned,
     }
 
 
 def _batch_view(db, batch):
+    pending_kind = db.scalar(select(SettlementProposal.kind).where(SettlementProposal.batch_id == batch.id, SettlementProposal.status == "pending"))
     return {
         "id": batch.id,
         "worker_id": batch.worker_id,
@@ -68,6 +86,7 @@ def _batch_view(db, batch):
         "version": batch.version,
         "terms_version": batch.terms_version,
         "is_demo": batch.is_demo,
+        "settlement_pending": pending_kind,
         **projection(db, batch),
     }
 
@@ -81,11 +100,13 @@ def dashboard(db, actor):
         "balance_paise",
         "pending_paise",
         "disputed_paise",
+        "rejected_paise",
     ]
     return {
         "batches": rows,
         "totals": {k: sum(b[k] for b in rows) for k in keys},
         "pending_count": sum(b["acknowledgement"] == "pending" for b in rows),
+        "settlement_pending_count": sum(bool(b["settlement_pending"]) for b in rows),
         "workers": list(
             {
                 b["worker_id"]: {"id": b["worker_id"], "name": b["worker"]}

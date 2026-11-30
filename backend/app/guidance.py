@@ -32,14 +32,14 @@ QUESTIONS = {
         "एक पीस की दर क्या है? रकम रुपये में बताएं।",
     ),
     "due_date": guide(
-        "When is the work due? Say a weekday or enter the date in the form.",
-        "काम कब देना है? सप्ताह का दिन बताएं या फ़ॉर्म में तारीख डालें।",
+        "When is the work due? You can say the full date, for example 21 June 2027.",
+        "काम कब देना है? पूरी तारीख बताएं, जैसे इक्कीस जून 2027।",
     ),
 }
 
 REVIEW = guide(
-    "Review the draft. To hear the terms in private, choose Read details aloud. Send yes or haan to save, or no or nahi to make a correction.",
-    "मसौदा जाँचें। अकेले में शर्तें सुनने के लिए विवरण सुनें दबाएं। सहेजने के लिए हाँ या सुधार करने के लिए नहीं भेजें।",
+    "Review the draft. In private, say Read details aloud or use the button. Send yes or haan to save, or no or nahi to make a correction.",
+    "मसौदा जाँचें। अकेले में शर्तें सुनने के लिए विवरण सुनें कहें या बटन दबाएं। सहेजने के लिए हाँ या सुधार करने के लिए नहीं भेजें।",
 )
 PAUSED = guide(
     "Nothing was saved. Correct the quantity, rate, date or who can see it. Then review the draft again.",
@@ -180,14 +180,19 @@ NAVIGATION = {
     },
 }
 HELP = guide(
-    "Focus the command field and dictate with Wispr Flow, or type. Review the text and press Send.",
-    "कमांड बॉक्स चुनें और Wispr Flow से बोलें या टाइप करें। लिखा हुआ जाँचें और भेजें दबाएं।",
+    "Start a voice conversation and choose English or Hindi. With auto-send on, finish dictation in Wispr Flow to submit. You can also type and press Send.",
+    "आवाज़ में बातचीत शुरू करें और अंग्रेज़ी या हिंदी चुनें। अपने आप भेजना चालू हो, तो Wispr Flow में बोलना खत्म करें। आप टाइप करके भेजें भी दबा सकते हैं।",
 )
 
 
 def navigation_guidance(role, section):
     if section == "help":
         return HELP
+    if section == "back":
+        return guide(
+            "Back in the workspace. Choose a section or say another command.",
+            "वर्कस्पेस में वापस। कोई हिस्सा चुनें या अगली कमांड बोलें।",
+        )
     if section not in NAVIGATION[role]:
         raise GuidanceError(
             404,

@@ -667,6 +667,7 @@ p {
 }
 .composer-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   color: var(--green);
@@ -674,6 +675,61 @@ p {
 }
 .composer-heading strong {
   font-size: 13px;
+}
+.composer-heading .voice-mode-toggle {
+  min-height: 53px;
+  padding: 10px 18px;
+  margin-left: auto;
+  font-size: 16px;
+  font-weight: 700;
+}
+.voice-language-start {
+  margin: 0 0 10px;
+  padding: 6px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.voice-language-start legend {
+  padding-inline: 5px;
+  font-weight: 700;
+}
+.voice-language-start label {
+  font-size: 13px;
+}
+.voice-language-start input {
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.voice-language-choices,
+.voice-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px 0;
+}
+.voice-language-choices .button {
+  min-height: 44px;
+  min-width: 104px;
+}
+.voice-pending {
+  color: var(--green);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.composer .voice-turn {
+  margin: 0 0 7px;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 650;
+}
+.voice-diagnostics {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.voice-diagnostics ol {
+  max-height: 95px;
+  overflow: auto;
+  padding-inline: 1rem;
 }
 .composer-heading > span {
   font-size: 11px;
@@ -709,6 +765,16 @@ p {
 }
 .speech-settings {
   margin-top: 8px;
+}
+.voice-options {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.voice-options .speech-controls {
+  margin-top: 5px;
+}
+.voice-options input[type="checkbox"] {
+  vertical-align: middle;
 }
 .speech-controls {
   display: flex;
@@ -1155,6 +1221,11 @@ select {
   .composer-heading > span {
     display: none;
   }
+  .composer-heading .voice-mode-toggle {
+    width: 100%;
+    margin-inline: 0;
+    justify-content: center;
+  }
   .composer textarea {
     font-size: 16px;
   }
@@ -1312,4 +1383,59 @@ select {
   .login-note {
     font-size: 10px;
   }
+}
+.settlement,
+.settlement-form,
+.settlement-subpanel {
+  display: grid;
+  gap: 0.85rem;
+  margin-top: 1rem;
+}
+.settlement-subpanel {
+  border-top: 1px solid #ded9d1;
+  padding-top: 1rem;
+}
+.settlement-form label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.875rem;
+}
+.settlement-form input {
+  min-width: 0;
+  border: 1px solid #cbc4b8;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.375rem;
+  background: white;
+}
+.settlement-subpanel pre {
+  white-space: pre-wrap;
+}
+.evidence-image {
+  display: block;
+  max-width: min(100%, 480px);
+  max-height: 360px;
+  height: auto;
+  object-fit: contain;
+  margin-block: 0.5rem;
+  border-radius: 6px;
+}
+.evidence-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.evidence-label input {
+  width: 6rem;
+}
+.settlement-form select,
+.settlement-form textarea,
+.evidence-label input {
+  border: 1px solid #cbc4b8;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.375rem;
+  background: white;
+}
+.evidence-record {
+  overflow-wrap: anywhere;
 }

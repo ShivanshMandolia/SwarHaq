@@ -63,15 +63,22 @@ export type Batch = {
   balance_paise: number;
   pending_paise: number;
   disputed_paise: number;
+  rework_paise: number;
+  rejected_paise: number;
+  outcomes: Record<"accepted" | "rework" | "rejected" | "disputed", number>;
+  return_confirmed: boolean;
+  settlement_pending: "return" | "payment" | null;
 };
 export type Dashboard = {
   batches: Batch[];
   totals: Record<string, number>;
   pending_count: number;
+  settlement_pending_count: number;
   workers: { id: string; name: string }[];
 };
 export type Capabilities = {
   phase: number;
+  voice_diagnostics?: boolean;
   ai_status: string;
   features: { id: string; label: string; phase: number; status: string }[];
 };

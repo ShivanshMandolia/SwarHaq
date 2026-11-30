@@ -91,6 +91,51 @@ def test_missing_fields_and_context(clients):
     )
 
 
+def test_spoken_hindi_and_hinglish_dates_answer_the_deadline_question(clients):
+    worker, _, _, _ = clients
+    draft = turn(worker, "Aslam 25 blouse rate 80 rupees").json()["draft"]
+    assert draft["missing"] == ["due_date"]
+    answer = turn(worker, "ikkis June 2027", draft)
+    assert answer.status_code == 200, answer.text
+    draft = answer.json()["draft"]
+    assert draft["fields"]["due_date"] == "2027-06-21"
+    assert draft["missing"] == []
+    assert "जून" in answer.json()["guidance"]["details"]["hi"]
+    revised = turn(worker, "नहीं, इक्कीस जुलाई २०२७ तक", draft)
+    assert revised.status_code == 200, revised.text
+    assert revised.json()["draft"]["fields"]["due_date"] == "2027-07-21"
+    assert worker.get("/batches/A104").status_code == 404
+
+
+def test_deadline_clarification_is_specific_and_keeps_draft_unchanged(clients):
+    worker, _, _, _ = clients
+    draft = turn(worker, "Aslam 25 blouse rate 80 rupees").json()["draft"]
+    for reply, expected in [
+        ("ikkis June", "with the year"),
+        ("31 June 2027", "doesn't exist"),
+        ("21 June 2027 or July 2, 2027", "one date"),
+        ("I need to check my calendar", "When is the work due?"),
+    ]:
+        answer = turn(worker, reply, draft)
+        assert answer.status_code == 200, answer.text
+        assert expected in answer.json()["guidance"]["text"]["en"]
+        assert answer.json()["draft"] == draft
+
+
+def test_spoken_date_forms_and_notes_do_not_interfere():
+    for transcript, expected in [
+        ("June 21st, 2027", "2027-06-21"),
+        ("twenty-first of June 2027", "2027-06-21"),
+        ("twenty one June 2027", "2027-06-21"),
+        ("21 जून २०२७", "2027-06-21"),
+        ("Aslam 25 blouse rate 80 due ikkis June 2027", "2027-06-21"),
+    ]:
+        assert parse(transcript, missing="due_date")["fields"]["due_date"] == expected
+    assert parse("notes: material received on 21 June 2027")["fields"] == {
+        "material_notes": "material received on 21 June 2027",
+    }
+
+
 def test_no_pauses_without_committing(clients):
     worker, _, _, _ = clients
     d = turn(worker, "Aslam 25 blouse rate 80 rupees Friday").json()["draft"]

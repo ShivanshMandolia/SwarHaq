@@ -56,6 +56,6 @@ def test_registry_is_honest(clients):
     worker, _, _, _ = clients
     data = worker.get("/capabilities").json()
     assert data["ai_status"] == "AI enhancement: key not set"
-    assert next(f for f in data["features"] if f["id"] == "returns")[
-        "status"
-    ].startswith("Pending")
+    by_id = {f["id"]: f["status"] for f in data["features"]}
+    assert by_id["returns"] == "Working"
+    assert by_id["rework"] == "Pending · Phase 5"

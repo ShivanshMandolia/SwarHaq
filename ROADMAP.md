@@ -14,4 +14,4 @@
 | 10 | Language, accessibility and reminders | Developer 1 |
 | 11 | Optional assistive vision and consented mediation | Optional |
 
-Stop this session after Phase 2. Phase 4 is the first proposed full hackathon MVP checkpoint. No measured impact or live-worker validation is claimed.
+Phase 4 is the first full hackathon MVP checkpoint. See PROGRESS.md for implemented features and recorded checks. Phases 5–11 retain their original order.

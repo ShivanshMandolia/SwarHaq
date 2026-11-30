@@ -2,31 +2,49 @@ import type { Guidance, Language } from "./guidance";
 
 export const speechRates = [0.75, 1, 1.25] as const;
 export type SpeechRate = (typeof speechRates)[number];
-export type PlaybackFailure = "playback" | "privateVoice";
+export type PlaybackFailure = "playback" | "privateVoice" | "blocked";
+export type VoiceSource = "browser" | "built-in";
+export type PlaybackState =
+  | "submitted"
+  | "started"
+  | "completed"
+  | "stopped"
+  | "error"
+  | "voice unavailable"
+  | "muted"
+  | "suppressed";
 
 export type SpeechRequest = {
   text: string;
   language: Language;
   rate: SpeechRate;
   localOnly: boolean;
+  preferBuiltIn?: boolean;
 };
 
 export interface SpeechProvider {
   hasVoice(language: Language, localOnly: boolean): boolean;
   onAvailabilityChange(listener: () => void): () => void;
-  speak(request: SpeechRequest, signal: AbortSignal): Promise<void>;
+  prepare?(): void;
+  close?(): void;
+  speak(request: SpeechRequest, signal: AbortSignal, onStart: (source?: VoiceSource) => void): Promise<void>;
 }
 
 export function createSpeechPlayer(
   provider: SpeechProvider,
   reportFailure: (failure: PlaybackFailure | null) => void,
+  setActive: (active: boolean) => void = () => {},
 ) {
-  let active: AbortController | null = null;
+  let active: { controller: AbortController; stopped: (reason: string) => void } | null = null;
 
-  function stop() {
+  function stop(reason = "stopped") {
     const previous = active;
     active = null;
-    previous?.abort();
+    if (previous) {
+      previous.controller.abort();
+      previous.stopped(reason);
+      setActive(false);
+    }
   }
 
   async function play(
@@ -34,8 +52,10 @@ export function createSpeechPlayer(
     language: Language,
     rate: SpeechRate,
     privateDetails = false,
+    report: (state: PlaybackState, source?: VoiceSource, reason?: string) => void = () => {},
+    preferBuiltIn = false,
   ) {
-    stop();
+    stop("replaced by another reply");
     reportFailure(null);
     const text = (privateDetails ? guidance.details : guidance.text)?.[
       language
@@ -43,19 +63,31 @@ export function createSpeechPlayer(
     if (!text) return;
     if (!provider.hasVoice(language, privateDetails)) {
       if (privateDetails) reportFailure("privateVoice");
+      report("voice unavailable");
       return;
     }
     const controller = new AbortController();
-    active = controller;
+    active = { controller, stopped: (reason) => report("stopped", undefined, reason) };
+    setActive(true);
     try {
       await provider.speak(
-        { text, language, rate, localOnly: privateDetails },
+        { text, language, rate, localOnly: privateDetails, ...(preferBuiltIn && { preferBuiltIn }) },
         controller.signal,
+        (source) => {
+          if (active?.controller === controller) report("started", source);
+        },
       );
-    } catch {
-      if (!controller.signal.aborted) reportFailure("playback");
+      if (active?.controller === controller) report("completed");
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        reportFailure(error instanceof Error && error.name === "NotAllowedError" ? "blocked" : "playback");
+        report("error");
+      }
     } finally {
-      if (active === controller) active = null;
+      if (active?.controller === controller) {
+        active = null;
+        setActive(false);
+      }
     }
   }
 
