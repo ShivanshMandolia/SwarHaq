@@ -28,7 +28,7 @@ Condition = Literal["stain", "tear", "defect", "other"]
 HelpTopic = Literal[
     "greeting", "overview", "voice", "issue", "visibility", "acknowledgement", "evidence", "money", "returns", "receipt", "unavailable",
 ]
-TourSection = Literal["work", "money", "records", "pending", "workers", "help"]
+TourSection = Literal["home", "work", "money", "records", "pending", "workers", "returns", "help"]
 
 
 class PublicAnswer(BaseModel):
@@ -43,7 +43,7 @@ class Proposal(BaseModel):
     tool: Tool
     question: Question | None = None
     batch_ref: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9-]{1,31}$")
-    section: Literal["work", "money", "records", "new", "pending", "workers", "help", "back"] | None = None
+    section: Literal["home", "work", "money", "records", "new", "pending", "workers", "returns", "help", "back"] | None = None
     new_draft: bool = False
 
     # Issue terms. Identity and prior terms are resolved server-side.

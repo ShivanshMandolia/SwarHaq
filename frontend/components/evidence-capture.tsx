@@ -131,9 +131,9 @@ export function EvidenceCapture({ batch, workflow }: { batch: Batch; workflow: W
 
   function reviewPhoto(value: Condition) {
     setCondition(value);
-    const token = go("review");
+    go("review");
     workflow.speech.allowNext();
-    workflow.announcePhotoReview(token, reviewGuidance(value));
+    workflow.announcePhotoReview(reviewGuidance(value));
   }
 
   async function runCamera(capture: boolean) {

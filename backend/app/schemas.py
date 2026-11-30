@@ -106,7 +106,7 @@ class Turn(RequestId):
     selected_batch: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9-]{1,31}$")
     selected_photo: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
     recent_photo_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9-]{36}$")]] = Field(default_factory=list, max_length=20)
-    screen: Literal["work", "records", "money", "pending", "workers", "help"] | None = None
+    screen: Literal["home", "work", "records", "money", "pending", "workers", "returns", "help"] | None = None
     batch_panel: Literal["settlement", "timeline", "receipt", "evidence", "capture", "discrepancies"] | None = None
     photo_step: PhotoStep | None = None
     auto_submitted: bool = False

@@ -31,12 +31,6 @@ class ConversationReply(BaseModel):
     phrasing: str
 
 
-ASK = (
-    "Does that look right? Tell me if you'd like a change, or say so when you're ready to confirm.",
-    "सब सही है? कुछ बदलना हो तो बताइए। सही हो तो अपनी पुष्टि बताइए।",
-)
-
-
 def language_for(turn, proposal, saved):
     if turn.reply_language in ("hi", "en"):
         return turn.reply_language
@@ -86,13 +80,6 @@ def render(state, result):
                 text["en"] += " Say ‘next’ when you’re ready."
                 text["hi"] += " आगे बढ़ने के लिए ‘आगे’ कहिए।"
     details = guidance.get("details")
-    if outcome == "awaiting_confirmation" and details and turn.reply_language:
-        text = dict(zip(("en", "hi"), ASK))
-        if result.get("readback_required"):
-            text = {
-                "en": "It’s still a draft. Listen to the details before confirming by voice, or review them on screen and use Confirm.",
-                "hi": "अभी मसौदा सहेजा नहीं गया है। बोलकर पुष्टि से पहले विवरण सुनिए, या स्क्रीन पर देखकर पुष्टि का बटन दबाइए।",
-            }
     message = guide(text["en"], text["hi"], details=details)
     return ConversationReply(
         reply=message, speech=message, language=language, status=outcome,

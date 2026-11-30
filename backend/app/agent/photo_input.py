@@ -71,8 +71,6 @@ def action(db, actor, turn, values):
             f"Choose a piece number from 1 to {batch.quantity}, or skip the label.",
             f"1 से {batch.quantity} तक पीस नंबर चुनें, या लेबल छोड़ दें।",
         ))
-    if "approve" in values and values["approve"] and turn.voice_input and not turn.heard_review:
-        values = {"readback": True}
     if not values:
         instructions = {
             "count": evidence.CAPTURE,

@@ -102,7 +102,7 @@ Possible discrepancy requires an exact piece and specific condition with both ph
 
 The persistent composer owns mutually exclusive Live Voice and Wispr Flow sessions. `frontend/lib/live-voice.ts` stabilizes browser transcripts and releases the microphone before requests and speech. Wispr Flow uses trusted native pastes and refocuses the textarea after each reply. Both modes share the same conversation and permissions with manual Send and forms.
 
-`POST /voice/turn` accepts `voice_input`, `heard_review`, `reply_language` and `history_filter`. Spoken approval needs an exact draft/version or review ID and successful private playback for the current preview. A topic change requires a fresh readback before spoken approval. The application still supports explicit button confirmation. Actor writes are serialized and use existing idempotency checks.
+`POST /voice/turn` accepts `voice_input`, `reply_language` and `history_filter`. Spoken approval needs a separate, unambiguous response to the current preview with its exact draft version or review ID. Playback is optional. The server still accepts `heard_review` from older clients. An unrelated question can interrupt approval until the preview is restored. Actor writes are serialized and both approval paths use the same idempotency checks.
 
 `agent/history.py` executes up to three typed actor-scoped reports per turn. Report dates reflect issue, recorded return, accepted work or receipt, depending on the metric. `agent/reply.py` plans localized wording around deterministic guidance and returns conversation metadata. `speech-normalize.ts` converts authoritative figures and dates to spoken words. This upgrade uses the existing JSON context and needs no migration.
 
@@ -113,6 +113,12 @@ Gemini selects ledger tools and generates public help in one request per convers
 New return events record the existing photo label associations under the batch lock. The discrepancy check uses that snapshot so later uploads or relabelling cannot become earlier evidence after a clock correction. Older return events still use the stored timestamps. The association snapshot stays internal to the evidence comparison.
 
 The existing graph uses `client_commands.py` for allowlisted client actions. The frontend handles language, replay, one-time private readback, evidence camera and receipt preparation as typed actions. Both `camera_open` and `camera_capture` carry a server-authorized batch ID. `camera_capture` requests camera permission if needed, waits for a drawable frame, and announces success after creating the local preview. The user explicitly saves it through the evidence API. WhatsApp preparation leaves external opening, recipient choice and sending to the user.
+
+The role-specific inbox reads `/dashboard` along with the active draft. `awaiting_evidence` counts shared, unacknowledged photos for the assigned contractor. `/batches/{id}/timeline` returns scoped actors, event times, and the active proposal’s timestamp. `/batches/{id}/evidence` also returns authorized photo metadata and the existing return records behind flags. The additional fields are read projections and require no migration. Photo and private-review snapshot hashes retain their existing format.
+
+- `frontend/app/page.tsx`, `frontend/app/globals.css`, and `frontend/components/dashboard-home.tsx` define the workspace navigation, grouped actions, and royal-blue layout.
+- `frontend/components/batch-workflow.tsx`, `frontend/components/speech-output.tsx`, `frontend/lib/workflow.ts`, `frontend/lib/speech.ts`, and `frontend/lib/client-actions.ts` handle the voice composer, language, preview and approval state.
+- `frontend/components/settlement-panel.tsx`, `frontend/components/evidence-panel.tsx`, `frontend/components/evidence-capture.tsx`, and `frontend/lib/api.ts` render the authorized payment, evidence, review and timeline records.
 
 `EvidenceCapture` guides the worker through a photo count, one capture or upload, an optional piece label, the condition, and private review for each image. Voice turns carry a scoped `photo_step` with a browser token. LangGraph validates the answer and the frontend applies it only to the matching step. The existing private upload endpoint authorizes and persists each photo. Progress advances after a successful upload, and a failed upload keeps the current preview for retry.
 

@@ -20,14 +20,6 @@ const enabled: LocalizedText = {
   en: "Spoken guidance is on. Use the command field or choose a section in the menu.",
   hi: "बोलकर मार्गदर्शन चालू है। कमांड बॉक्स या मेन्यू से कोई हिस्सा चुनें।",
 };
-const offerApprovalReadback: LocalizedText = {
-  en: "Before confirming by voice, say ‘read details aloud’ to hear the proposal. Then say ‘go ahead’. You can also review it on screen and select Confirm.",
-  hi: "बोलकर पुष्टि करने से पहले ‘विवरण सुनाओ’ कहिए। सुनने के बाद ‘इसको कर दो’ कहिए। आप स्क्रीन पर देखकर पुष्टि का बटन भी दबा सकते हैं।",
-};
-const askAfterReadback: LocalizedText = {
-  en: "If these details are right, say ‘go ahead’ to confirm.",
-  hi: "अगर विवरण सही है, तो पुष्टि करने के लिए ‘इसको कर दो’ कहिए।",
-};
 
 type Diagnostic = { id: number; language: Language; detail: boolean; state: PlaybackState; reason?: string };
 type Playback = { state: PlaybackState; source?: VoiceSource };
@@ -46,7 +38,6 @@ export function useSpeechGuidance(
   diagnosticsEnabled = false,
   createProvider: () => SpeechProvider | null = speechProvider,
 ) {
-  const privateReadback = useRef<Guidance | null>(null);
   const [language, setLanguage] = useState<Language>("en");
   const [rate, setRate] = useState<SpeechRate>(1);
   const [muted, setMuted] = useState(true);
@@ -59,8 +50,7 @@ export function useSpeechGuidance(
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const speechActive = useRef(false);
   const beforePlayback = useRef<(() => void) | null>(null);
-  const latestRequiresReadback = useRef(false);
-  const offeredReadback = useRef(false);
+  const latestIsApproval = useRef(false);
   const voiceTurnCue = useRef(false);
   const voicePreferenceSet = useRef(false);
   const diagnosticsOn = useRef(false);
@@ -71,7 +61,6 @@ export function useSpeechGuidance(
     error: boolean;
   } | null>(null);
   const latest = useRef<Guidance | null>(null);
-  const latestDisplay = useRef<Guidance | null>(null);
   const player = useRef<ReturnType<typeof createSpeechPlayer> | null>(null);
   const providerRef = useRef<SpeechProvider | null>(null);
   const providerFactory = useRef(createProvider);
@@ -90,9 +79,7 @@ export function useSpeechGuidance(
     stop("cleared session or screen");
     setFailure(null);
     latest.current = null;
-    latestDisplay.current = null;
-    latestRequiresReadback.current = false;
-    privateReadback.current = null;
+    latestIsApproval.current = false;
     setMessage(null);
     setPlayback(null);
   }, [stop]);
@@ -152,16 +139,14 @@ export function useSpeechGuidance(
     setDiagnostics([]);
     voiceTurnCue.current = false;
     voicePreferenceSet.current = false;
-    offeredReadback.current = false;
     interrupted.current = false;
   }, [actorId, clear]);
 
-  const play = useCallback((guidance: Guidance, privateDetails = false, suppressed = false, approval: Guidance | null = null) => {
+  const play = useCallback((guidance: Guidance, privateDetails = false, suppressed = false) => {
     const { language, rate, muted, preferBuiltIn } = settings.current;
     const id = ++sequence.current;
     function report(state: PlaybackState, source?: VoiceSource, reason?: string) {
       if (sequence.current === id) {
-        if (approval && state === "completed" && approval === latest.current) privateReadback.current = approval;
         setPlayback((previous) => ({
           state,
           source: state === "submitted" ? undefined : source ?? previous?.source,
@@ -190,49 +175,19 @@ export function useSpeechGuidance(
     }
   }, []);
 
-  const playDetails = useCallback((guidance: Guidance, suppressed = false) => {
-    const approval = latestRequiresReadback.current &&
-      (guidance === latest.current || guidance === latestDisplay.current) ? latest.current : null;
-    const details = guidance.details;
-    if (approval && details) {
-      const en = `${details.en} ${askAfterReadback.en}`;
-      const hi = `${details.hi} ${askAfterReadback.hi}`;
-      play({ ...guidance, details: { en, hi } }, true, suppressed, approval);
-    } else {
-      play(guidance, true, suppressed);
-    }
-  }, [play]);
+  const playDetails = useCallback((guidance: Guidance) => play(guidance, true), [play]);
 
   const playReply = useCallback((guidance: Guidance, suppressed = false) => {
     const { autoDetails, language } = settings.current;
     const details = guidance.details;
-    if (autoDetails && details?.[language] && providerRef.current?.hasVoice(language, true)) {
-      playDetails(guidance, suppressed);
-      return;
-    }
-    if (details?.[language] && latestRequiresReadback.current && !autoDetails) {
-      play({ text: offerApprovalReadback }, false, suppressed);
-      return;
-    }
-    if (details?.[language] && !autoDetails && !settings.current.muted && !suppressed && !offeredReadback.current) {
-      offeredReadback.current = true;
-      play({
-        ...guidance,
-        text: {
-          en: guidance.text.en + " If it’s safe to say the details aloud, you can ask me to read them or enable private replies for this session.",
-          hi: guidance.text.hi + " अगर निजी जानकारी बोलना ठीक है, तो मुझसे विवरण सुनाने को कहिए या इस सत्र में निजी जवाब चालू कीजिए।",
-        },
-      });
-      return;
-    }
-    play(guidance, false, suppressed);
-  }, [play, playDetails]);
+    const readDetails = !latestIsApproval.current && autoDetails && Boolean(details?.[language])
+      && providerRef.current?.hasVoice(language, true) === true;
+    play(guidance, readDetails, suppressed);
+  }, [play]);
 
-  const announce = useCallback((guidance: Guidance, error = false, display = guidance, requiresReadback = false) => {
-    privateReadback.current = null;
+  const announce = useCallback((guidance: Guidance, error = false, display = guidance, awaitingApproval = false) => {
     latest.current = guidance;
-    latestDisplay.current = display;
-    latestRequiresReadback.current = requiresReadback;
+    latestIsApproval.current = awaitingApproval;
     setMessage({ guidance: display, error });
     playReply(guidance, interrupted.current);
   }, [playReply]);
@@ -264,7 +219,7 @@ export function useSpeechGuidance(
       localStorage.setItem(`swarhaq-speech-rate-${actorId}`, String(value));
   }
 
-  function setVoiceMuted(value: boolean, prompt?: Guidance, requiresReadback = false) {
+  function setVoiceMuted(value: boolean, prompt?: Guidance, awaitingApproval = false) {
     voicePreferenceSet.current = true;
     if (settings.current.muted === value && !prompt) return;
     settings.current.muted = value;
@@ -273,7 +228,7 @@ export function useSpeechGuidance(
     else {
       providerRef.current?.prepare?.();
       interrupted.current = false;
-      if (prompt) announce(prompt, false, prompt, requiresReadback);
+      if (prompt) announce(prompt, false, prompt, awaitingApproval);
       else playReply(latest.current ?? { text: enabled });
     }
   }
@@ -314,8 +269,6 @@ export function useSpeechGuidance(
     settings.current.autoDetails = value;
     setAutoDetails(value);
     if (!value && stopCurrent) stop("private readback turned off");
-    if (value && latestRequiresReadback.current && latest.current && !settings.current.muted)
-      playDetails(latest.current);
   }
 
   function readLatestDetails() {
@@ -336,7 +289,6 @@ export function useSpeechGuidance(
     speaking,
     isActive: () => speechActive.current,
     setBeforePlayback: (pause: (() => void) | null) => { beforePlayback.current = pause; },
-    heardReview: (guidance: Guidance | null) => guidance !== null && privateReadback.current === guidance,
     setTurnCue: (enabled: boolean) => { voiceTurnCue.current = enabled; },
     diagnostics,
     hasVoice: available[language],

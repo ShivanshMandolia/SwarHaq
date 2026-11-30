@@ -119,8 +119,8 @@ def test_guided_photo_answers_carry_the_current_step_and_never_upload(clients, m
     assert say("daag hain", "condition").json()["client_action"]["condition"] == "stain"
     assert say("Kapde pe daag laga hai", "condition").json()["client_action"]["condition"] == "stain"
     assert "client_action" not in say("haan", "condition").json()
-    assert say("haan", "review").json()["client_action"]["readback"] is True
-    assert say("save photo", "review", heard_review=True).json()["client_action"]["approve"] is True
+    assert say("haan", "review").json()["client_action"]["approve"] is True
+    assert say("save photo", "review").json()["client_action"]["approve"] is True
     assert say("cancel", "condition").json()["client_action"]["finish"] is True
     assert say("2", "count", client=contractor).status_code == 403
     assert say("2", "count", selected_batch="ZZ999").status_code == 404

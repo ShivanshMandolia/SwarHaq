@@ -99,29 +99,6 @@ export function SpeechControls({ speech, languagePreference, onLanguage }: {
             हिन्दी
           </option>
         </select>
-        <label htmlFor="speech-speed">
-          {hi ? "आवाज़ की गति" : "Speech speed"}
-        </label>
-        <select
-          id="speech-speed"
-          value={speech.rate}
-          onChange={(event) =>
-            speech.changeRate(Number(event.target.value) as SpeechRate)
-          }
-        >
-          {speechRates.map((rate) => (
-            <option key={rate} value={rate}>
-              {speedLabels[speech.language][rate]} ({rate}×)
-            </option>
-          ))}
-        </select>
-        <Button
-          variant="outline"
-          className="speech-button"
-          onClick={speech.testVoice}
-        >
-          {hi ? "आवाज़ जाँचें" : "Test voice"}
-        </Button>
         <Button
           variant="outline"
           className="speech-button"
@@ -158,6 +135,11 @@ export function SpeechControls({ speech, languagePreference, onLanguage }: {
       <details className="voice-options">
         <summary>{hi ? "आवाज़ के विकल्प" : "Voice options"}</summary>
         <div className="speech-controls">
+          <label htmlFor="speech-speed">{hi ? "आवाज़ की गति" : "Speech speed"}</label>
+          <select id="speech-speed" value={speech.rate} onChange={(event) => speech.changeRate(Number(event.target.value) as SpeechRate)}>
+            {speechRates.map((rate) => <option key={rate} value={rate}>{speedLabels[speech.language][rate]} ({rate}×)</option>)}
+          </select>
+          <Button variant="outline" className="speech-button" onClick={speech.testVoice}>{hi ? "आवाज़ जाँचें" : "Test voice"}</Button>
           <label htmlFor="speech-source">{hi ? "आवाज़ का स्रोत" : "Voice source"}</label>
           <select id="speech-source" value={speech.preferBuiltIn ? "built-in" : "auto"}
             onChange={(event) => speech.changeSource(event.target.value === "built-in")}>

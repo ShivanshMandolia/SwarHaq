@@ -21,8 +21,8 @@ HELP = {
         "अपने शब्दों में काम, पैसे या फ़ोटो के बारे में पूछिए। लाइव बातचीत में सुन रही हूँ दिखे तो बोलिए और वाक्य के बाद रुकिए। मैं जवाब देकर फिर सुनूँगी। लिखकर और बटन से भी काम कर सकते हैं।",
     ),
     "issue": (
-        "To record a batch, tell me who gave you the work, what you received, how many pieces, the rate and the due date. I can ask for what’s missing and read it back before you confirm.",
-        "काम लिखने के लिए बताइए किसने दिया, क्या दिया, कितने पीस हैं, हर पीस की दर क्या है और कब लौटाना है। जो छूटेगा, मैं पूछूँगी। पुष्टि से पहले पूरा विवरण पढ़ूँगी।",
+        "To record a batch, tell me who gave you the work, what you received, how many pieces, the rate and the due date. I’ll ask for anything missing and show the draft for you to confirm.",
+        "काम लिखने के लिए बताइए किसने दिया, क्या दिया, कितने पीस हैं, हर पीस की दर क्या है और कब लौटाना है। जो छूटेगा, मैं पूछूँगी और पुष्टि के लिए मसौदा दिखाऊँगी।",
     ),
     "visibility": (
         "A private batch is visible to the worker who created it. A shared batch is also visible to its contractor. Photos have their own sharing control.",
@@ -35,16 +35,18 @@ HELP = {
 }
 
 SCREENS = {
+    "home": ("current work, confirmed balances and actions that need your attention", "चल रहा काम, पक्का हिसाब और आपकी बाकी कार्रवाई"),
     "work": ("work batches, due dates and agreed terms", "काम के बैच, देने की तारीख और तय शर्तें"),
     "money": ("confirmed wages, receipts and unpaid balances", "पक्की मज़दूरी, मिले पैसे और बाकी रकम"),
     "records": ("private work records and photos you control", "आपके निजी काम के रिकॉर्ड और फ़ोटो"),
     "pending": ("shared batches waiting for the contractor’s acknowledgement", "ठेकेदार की पुष्टि का इंतज़ार कर रहे साझा बैच"),
     "workers": ("workers with records shared with the contractor", "ठेकेदार से रिकॉर्ड साझा करने वाले कामगार"),
-    "help": ("help with the available workflows", "उपलब्ध कामों के लिए मदद"),
+    "returns": ("return inspections and the worker’s confirmation status", "वापसी की जाँच और कामगार की पुष्टि की स्थिति"),
+    "help": ("help with the available workflows, and evidence reviews for the worker", "उपलब्ध कामों की मदद और कामगार की साक्ष्य समीक्षा"),
 }
 ROLE_SCREENS = {
-    "worker": ("work", "money", "records", "help"),
-    "contractor": ("work", "pending", "workers", "help"),
+    "worker": ("work", "money", "records", "help", "home"),
+    "contractor": ("work", "pending", "workers", "returns", "money", "help", "home"),
 }
 
 

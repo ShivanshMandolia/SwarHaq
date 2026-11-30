@@ -38,8 +38,8 @@ QUESTIONS = {
 }
 
 REVIEW = guide(
-    "Your draft is ready. Tell me what to change, or confirm when the details are right.",
-    "आपका मसौदा तैयार है। कुछ बदलना हो तो बताइए। सब सही हो तो हाँ कह सकते हैं।",
+    "Would you like to confirm?",
+    "क्या आप पुष्टि करना चाहते हैं?",
 )
 PAUSED = guide(
     "Nothing was saved. Correct the quantity, rate, date or who can see it. Then review the draft again.",
@@ -100,7 +100,7 @@ def draft_guidance(fields, missing, status, contractor, potential):
                 f"{REVIEW['text']['en']}"
             ),
             "hi": (
-                f"आपको {'असलम' if contractor.casefold() == 'aslam' else contractor} से {HINDI_ITEMS.get(item.lower(), item)} के {count} पीस मिले हैं। "
+                f"आपको {contractor} से {HINDI_ITEMS.get(item.lower(), item)} के {count} पीस मिले हैं। "
                 f"हर पीस की दर {amount(rate, 'hi')} है। "
                 f"{issue_hi}काम {deadline.day} {HINDI_MONTHS[deadline.month - 1]} {deadline.year} तक देना है। "
                 f"सारे पीस स्वीकार होने पर {amount(potential, 'hi')} की कमाई हो सकती है। "
@@ -140,6 +140,8 @@ DECLINED = guide(
 
 NAVIGATION = {
     "worker": {
+        "home": guide("Home shows your unpaid wages, recent work and actions you need to take.",
+                      "मुख्य पेज पर बाकी मज़दूरी, हाल का काम और आपकी बाकी कार्रवाई दिखती है।"),
         "work": guide(
             "My Work shows your batches. Select a batch to review its terms, or choose New batch.",
             "मेरा काम में आपके बैच हैं। शर्तें देखने के लिए बैच चुनें या नया बैच खोलें।",
@@ -162,6 +164,10 @@ NAVIGATION = {
         ),
     },
     "contractor": {
+        "home": guide("Home shows wages owed, your next actions and proposals awaiting the worker.",
+                      "मुख्य पेज पर देने वाली मज़दूरी, आपकी बाकी कार्रवाई और कामगार की पुष्टि के इंतज़ार वाले प्रस्ताव दिखते हैं।"),
+        "returns": guide("Returns lists inspections and shows when the worker has confirmed the accepted pieces.",
+                         "वापसी में जाँच की सूची और स्वीकृत पीस पर कामगार की पुष्टि दिखती है।"),
         "work": guide(
             "Issued Work shows shared batches. Select one to review its terms.",
             "दिया हुआ काम में साझा बैच हैं। शर्तें देखने के लिए बैच चुनें।",

@@ -26,9 +26,9 @@ def test_semantic_approval_and_interrupted_date_question(clients, monkeypatch):
     propose_with(monkeypatch, lambda ctx: (proposals[ctx["transcript"]], "active"))
     monkeypatch.setattr(llm, "generate", lambda *_a, **_k: (None, "quota"))
 
-    def say(text, draft=None, heard_review=True):
+    def say(text, draft=None):
         tokens = {"draft_id": draft["id"], "expected_version": draft["version"]} if draft else {}
-        return turn(worker, text, reply_language="auto", voice_input="live", auto_submitted=True, heard_review=heard_review, **tokens)
+        return turn(worker, text, reply_language="auto", voice_input="live", auto_submitted=True, **tokens)
 
     draft = say("Aslam sent thirty blouses").json()["draft"]
     draft = say("No, I'm counting twenty-five", draft).json()["draft"]
@@ -41,8 +41,7 @@ def test_semantic_approval_and_interrupted_date_question(clients, monkeypatch):
     preview = say("I'd like to go ahead with the work now", draft).json()
     assert preview["confirmation_required"]
     assert "2000 rupees" in preview["conversation"]["speech"]["details"]["en"]
-    still_pending = say("That matches, please record it", draft, heard_review=False).json()
-    assert still_pending["confirmation_required"]
+    assert preview["conversation"]["speech"]["text"]["en"] == "Would you like to confirm?"
     assert say("Yes, but the rate's changed", draft).json()["conversation"]["status"] == "paused"
     assert worker.get("/batches/A104").status_code == 404
     assert say("I'd like to go ahead with the work now", draft).json()["confirmation_required"]
@@ -100,14 +99,44 @@ def test_isko_krdo_and_readback_controls_do_not_depend_on_gemini(clients, monkey
         "draft_id": draft["id"], "expected_version": draft["version"], "reply_language": "hi",
         "voice_input": "live", "auto_submitted": True,
     }
-    before_readback = turn(worker, "isko krdo", **context).json()
-    assert before_readback["readback_required"]
     assert worker.get("/batches/A104").status_code == 404
     detail = turn(worker, "vivaran sunao", **context).json()
     assert detail["client_action"] == {"type": "read_details"}
-    confirmed = turn(worker, "इसको करदो", heard_review=True, **context).json()
+    confirmed = turn(worker, "इसको करदो", **context).json()
     assert confirmed["conversation"]["status"] == "operation_completed"
     assert confirmed["batch"]["id"] == "A104"
+
+
+def test_payment_conversation_collects_fields_and_requires_two_separate_decisions(clients, monkeypatch):
+    worker, contractor, _, _ = clients
+    acknowledged(worker, contractor)
+    returned = turn(contractor, "return A104 accepted 25").json()["review"]
+    turn(contractor, "haan", review_id=returned["id"])
+    accepted = turn(worker, "review return A104").json()["review"]
+    turn(worker, "haan", review_id=accepted["id"])
+
+    proposals = {
+        "I handed her the money already": Proposal(tool="payment"),
+        "It's for A104": Proposal(tool="payment", batch_ref="A104"),
+        "Two thousand rupees in total": Proposal(tool="payment", amount_paise=200000),
+        "Use Wednesday cash as the reference": Proposal(tool="payment", reference="Wednesday cash"),
+        "Haan, woh paise mil gaye the": Proposal(tool="review_payment", detected_language="hi"),
+    }
+    propose_with(monkeypatch, lambda ctx: (proposals[ctx["transcript"]], "active"))
+    for message, question in list(zip(proposals, ("batch", "amount", "reference"))):
+        result = turn(contractor, message, reply_language="en").json()
+        assert result["conversation"]["clarification"] == question
+        assert result.get("review") is None
+    proposal = turn(contractor, "Use Wednesday cash as the reference", reply_language="en").json()
+    assert proposal["review"]["payment_fields"] == {"amount_paise": 200000, "reference": "Wednesday cash"}
+    assert worker.get("/batches/A104").json()["settlement_pending"] is None
+    result = turn(contractor, "yes", review_id=proposal["review"]["id"], voice_input="wispr", auto_submitted=True).json()
+    assert result["batch"]["settlement_pending"] == "payment"
+    assert result["batch"]["received_paise"] == 0
+    receipt = turn(worker, "Haan, woh paise mil gaye the", reply_language="hi").json()
+    assert receipt["conversation"]["speech"]["text"]["hi"] == "क्या स्क्रीन पर दिखाया गया भुगतान आपको मिला?"
+    paid = turn(worker, "haanji", review_id=receipt["review"]["id"], voice_input="live", auto_submitted=True).json()["batch"]
+    assert paid["received_paise"] == 200000 and paid["balance_paise"] == 0
 
 
 def test_spoken_go_ahead_cannot_approve_a_stale_version(clients):

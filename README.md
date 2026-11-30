@@ -54,15 +54,22 @@ Use separate browser profiles for simultaneous roles. All names, records and cre
 
 When Wispr Flow delivers completed dictation as a native single-line paste, SwarHaq sends it after a short cancellation window and focuses the field again after each spoken reply. Press Escape, edit the transcript, or select **Cancel auto-send** to keep the text in the field. Use **Send** for ordinary typing or if your Wispr Flow setup inserts text differently. The optional `bhejo` marker still works in voice mode.
 
-To approve by voice, enable **Speak private details aloud in this session**, listen to the proposal and give a separate, unambiguous answer. You can also review the terms and confirm with the button. After an unrelated question, the agent reads back the proposal again before spoken approval. Say “stop the conversation” or use **End voice conversation** to finish.
+To approve, review the terms on screen and answer the agent’s confirmation question in a separate turn. “Yes” or “haanji” is enough when the exact proposal is open. The Confirm button works independently. Ask to hear the details when you want them read aloud. After an unrelated question, return to the preview before confirming. Say “stop the conversation” or use **End voice conversation** to finish.
 
-Choose **Automatic**, **English** or **हिन्दी**, or ask “Hindi mein samjhao.” Language and speed are remembered on this device. The microphone uses the current Hindi or Indian English locale, and mixed-language recognition depends on the browser. **Test voice** plays the selected language. Browser speech is tried first, with a same-language on-device fallback. You can select that voice directly under **Voice options → Voice source**.
+Choose **Automatic**, **English** or **हिन्दी**, or ask “Hindi mein samjhao.” Language and speed are remembered on this device. The microphone uses the current Hindi or Indian English locale, and mixed-language recognition depends on the browser. **Voice options** contains the speed, voice source and **Test voice** controls. Browser speech is tried first, with a same-language on-device fallback.
 
 Say `replay` or press **Replay** for the last general response. **Stop** interrupts playback and **Mute** turns it off. Use **Read details aloud** for private quantities, rates, dates or balances, or enable **Speak private details aloud in this session** in Voice options. Private details stay on the device. The built-in voice runs in the browser and needs no API key. The text remains visible.
 
 Say `take a photo A104` or `photo kheecho` for the selected batch. The browser opens the camera, asks for permission if needed, and takes the photo when the first frame is ready. Say `open camera A104` to see a live preview. Review the captured photo before saying `save photo piece 04 condition stain`. A file upload and the manual capture form are available. To share a receipt, say `receipt A104`, review the preview, then say `prepare WhatsApp A104`. Open WhatsApp, choose the recipient and send it yourself.
 
 With Gemini configured, ask in your own words about open work, upcoming deadlines, earlier rates, receipts, rework, rejected pieces, or photo acknowledgement. You can compare periods or ask for a simpler explanation or a fictional example. Ask for a tour to open and explain each section in turn. Continue by voice or with **Next section**. See [local commands](docs/COMMANDS.md) and the [Phase 4.1 verification report](docs/phase-41-acceptance.md).
+
+### Workspaces and payments
+
+- Workers can open Home, My Work, My Money, My Records, and Help & Review. Home highlights confirmed unpaid wages, receipts and decisions that need the worker.
+- Contractors can open Home, Workers, Issued Work, Returns, and Payments. The inbox links to exact shared work or evidence reviews, inspections and payment declarations.
+- When a contractor reports a payment in their own words, Gemini can interpret it as a declaration. SwarHaq asks for the batch, amount and reference if missing. The contractor confirms the declaration, then the worker independently confirms receipt. A payment declaration leaves confirmed unpaid wages unchanged until receipt is confirmed.
+- Batch timelines show recorded actors and dates. Shared evidence has its own acknowledgement. Workers can review linked photos and return records and save a private draft from a possible discrepancy. The WhatsApp preview includes the accepted count and separate confirmed and unresolved amounts. The user chooses whether to open WhatsApp, chooses the recipient and sends the message.
 
 In Live Voice, turn on **Speak private replies aloud in this session** if it is safe to speak wage and evidence details. For a single answer, ask the agent to read the details aloud or use the details button.
 
@@ -148,7 +155,7 @@ GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.1-flash-lite
 ```
 
-Restart the API with `docker compose up -d --build api`. Sign in and submit a fictional natural-language turn. The composer and `GET /api/capabilities` show **Gemini active** after the backend accepts a validated response. The turn response also reports `ai_status: active`. Missing configuration, timeouts, quota, authentication and invalid responses are visible as fallback states. Set `AI_MODE=disabled` for local commands only.
+Restart the API with `docker compose up -d --build api`. On a deployment set these same variables on the API service using the host’s secret settings. Sign in and submit a fictional natural-language turn. The composer and `GET /api/capabilities` show **Gemini active** after the backend accepts a validated response. The turn response also reports `ai_status: active`. Missing configuration, timeouts, quota, authentication and invalid responses are visible as fallback states. Set `AI_MODE=disabled` for local commands only.
 
 Gemini interprets submitted text using recent conversation turns, the last question, the active draft, and a bounded set of authorized record references. The application resolves rates from stored terms, derives balances and checks exact approvals locally. The provider receives no photo files, authentication tokens, or saved ledger balances. Use fictional data with Google's unpaid service. [Gemini API data terms](https://ai.google.dev/gemini-api/terms)
 

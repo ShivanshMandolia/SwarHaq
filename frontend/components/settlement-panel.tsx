@@ -13,8 +13,13 @@ const returnLabels = { accepted: "Approved (accepted)", rework: "Needs rework", 
 const returnLabelsHi = { accepted: "स्वीकृत पीस", rework: "दोबारा काम वाले पीस", rejected: "अस्वीकृत पीस", disputed: "विवादित पीस" };
 const findingsOutcomes = ["rejected", "disputed", "rework"] as const;
 const eventNames: Record<string, string> = {
-  issue_recorded: "Batch issued", issue_shared: "Terms shared",
+  issue_recorded: "Work recorded", issue_shared: "Terms shared", demo_issue: "Historical example · work recorded",
   issue_acknowledged: "Terms acknowledged", issue_declined: "Terms declined",
+  evidence_recorded: "Photo recorded privately",
+  evidence_label: "Photo label updated",
+  evidence_share: "Photo shared",
+  evidence_share_group: "Photos shared",
+  evidence_acknowledge: "Photo acknowledgement recorded",
   return_proposed: "Return proposed · awaiting worker decision at this step",
   return_confirmed: "Return confirmed · accepted work became payable",
   return_declined: "Return declined · wages unchanged",
@@ -25,9 +30,9 @@ const eventNames: Record<string, string> = {
   demo_payment_confirmed: "Historical example · receipt confirmed",
 };
 type Timeline = {
-  pending: { kind: "return" | "payment"; payload: Record<string, number | string> } | null;
+  pending: { kind: "return" | "payment"; at: string; payload: Record<string, number | string> } | null;
   events: {
-    type: string; at: string; details?: { en: string; hi: string }; reason?: string; rework_instruction?: string;
+    type: string; at: string; actor: string; photo_labels?: (string | null)[]; details?: { en: string; hi: string }; reason?: string; rework_instruction?: string;
     findings?: { label: string; outcome: string; condition: keyof typeof conditions }[];
   }[];
   guidance: Guidance;
@@ -107,6 +112,8 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
   const path = `/batches/${batch.id}`;
   const language = workflow.speech.language;
   const contractor = user.role === "contractor";
+  const tr = (en: string, hi: string) => language === "hi" ? hi : en;
+  const dateTime = (value: string) => new Date(value).toLocaleString(tr("en-IN", "hi-IN"));
 
   useEffect(() => {
     let current = true;
@@ -191,15 +198,20 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
 
   const disabled = workflow.busy || !workflow.thread;
   const editableReview = workflow.review?.batch_id === batch.id ? workflow.review.return_fields : undefined;
+  const paymentReview = workflow.review?.batch_id === batch.id ? workflow.review.payment_fields : undefined;
   const currentFields = editableReview ?? (workflow.returnDraft?.batch_id === batch.id ? workflow.returnDraft.fields : {});
   return (
     <div className="settlement">
-      <h3>Returns and wages</h3>
+      <h3>{tr("Returns and wages", "वापसी और मज़दूरी")}</h3>
       <div className="detail-grid">
         {[
-          ["Confirmed payable", batch.payable_paise], ["Confirmed received", batch.received_paise],
-          ["Confirmed outstanding", batch.balance_paise], ["Rework value", batch.rework_paise],
-          ["Rejected value", batch.rejected_paise], ["Disputed value", batch.disputed_paise],
+          [tr("Potential earnings", "संभावित कमाई"), batch.potential_paise],
+          [tr("Confirmed payable", "पक्की मज़दूरी"), batch.payable_paise],
+          [contractor ? tr("Confirmed payments", "पुष्टि हुए भुगतान") : tr("Confirmed received", "मिला हुआ पक्का भुगतान"), batch.received_paise],
+          [contractor ? tr("Confirmed wages owed", "देने वाली पक्की मज़दूरी") : tr("Confirmed unpaid", "पक्की बकाया मज़दूरी"), batch.balance_paise],
+          [tr("Conditional rework", "शर्त वाला दोबारा काम"), batch.rework_paise],
+          [tr("Disputed value", "विवादित रकम"), batch.disputed_paise],
+          [tr("Rejected value", "अस्वीकृत काम की रकम"), batch.rejected_paise],
         ].map(([label, paise]) => (
           <div key={label}><span className="muted">{label}</span><strong>{money(Number(paise))}</strong></div>
         ))}
@@ -209,30 +221,36 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
       )}
       {timeline?.pending && (
         <div className="info-note">
-          <h4>{timeline.pending.kind === "return" ? "Return" : "Payment"} awaiting worker confirmation</h4>
+          <h4>{timeline.pending.kind === "return" ? tr("Return awaiting worker confirmation", "वापसी पर कामगार की पुष्टि बाकी") : tr("Awaiting worker receipt confirmation", "भुगतान मिलने पर कामगार की पुष्टि बाकी")}</h4>
           <p>
             {timeline.pending.kind === "return"
               ? outcomes.map((key) => `${labels[key]}: ${timeline.pending?.payload[key]}`).join(" · ")
               : money(Number(timeline.pending.payload.amount_paise))}
           </p>
+          <p className="record-meta">{tr("Declared by", "जानकारी दी")} {batch.contractor} · {batch.id} · {dateTime(timeline.pending.at)}</p>
+          {timeline.pending.kind === "payment" && <p>{tr("Reference", "संदर्भ")} · {timeline.pending.payload.reference}</p>}
+          {timeline.pending.kind === "return" && <p>{tr("Issued quantity", "दिए गए पीस")} · {batch.quantity}</p>}
           {timeline.pending.payload.reason && <p>{timeline.pending.payload.reason}</p>}
           {timeline.pending.payload.rework_instruction && <p>{language === "hi" ? "दोबारा काम" : "Rework requested"} · {timeline.pending.payload.rework_instruction}</p>}
           {!contractor && !workflow.review && (
-            <Button disabled={disabled} onClick={() => void prepare("review")}>Review proposal</Button>
+            <Button disabled={disabled} onClick={() => void prepare("review")}>
+              {timeline.pending.kind === "payment" ? tr("Review payment receipt", "भुगतान की रसीद जाँचें") : tr("Review accepted work", "स्वीकृत काम जाँचें")}
+            </Button>
           )}
         </div>
       )}
-      {contractor && (!workflow.review || editableReview) && !batch.is_demo && !batch.settlement_pending && batch.acknowledgement === "acknowledged" && (
+      {contractor && (!workflow.review || editableReview || paymentReview) && !batch.is_demo && !batch.settlement_pending && batch.acknowledgement === "acknowledged" && (
         !batch.return_confirmed ? (
           <ReturnForm key={JSON.stringify(currentFields)} batch={batch} initial={currentFields}
             disabled={disabled} hi={language === "hi"} submit={submitReturn} />
-        ) : !workflow.review && batch.balance_paise > 0 && (
-          <form className="settlement-form" onSubmit={submitPayment}>
-            <h4>Record single-batch payment</h4>
-            <label>Amount in rupees<input name="amount" inputMode="decimal" required /></label>
-            <label>Payment reference<input name="reference" maxLength={80} required /></label>
+        ) : batch.balance_paise > 0 && (
+          <form className="settlement-form" onSubmit={submitPayment} key={paymentReview ? workflow.review?.id : batch.id}>
+            <h4>{paymentReview ? tr("Edit payment declaration", "भुगतान की जानकारी बदलें") : tr("Record payment", "भुगतान दर्ज करें")}</h4>
+            <label>{tr("Amount in rupees", "रुपये में रकम")}<input name="amount" inputMode="decimal" required
+              defaultValue={paymentReview ? (paymentReview.amount_paise / 100).toFixed(2) : undefined} /></label>
+            <label>{tr("Payment reference", "भुगतान का संदर्भ")}<input name="reference" maxLength={80} required defaultValue={paymentReview?.reference} /></label>
             {localError && <p role="alert">{localError}</p>}
-            <Button type="submit" disabled={disabled}>Review payment</Button>
+            <Button type="submit" disabled={disabled}>{tr("Review payment", "भुगतान जाँचें")}</Button>
           </form>
         )
       )}
@@ -240,23 +258,24 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
         <Button variant="outline" disabled={disabled} onClick={() => {
           if (panel === "timeline") onPanel("settlement");
           else void workflow.runBatchAction({ tool: "timeline", batch_ref: batch.id });
-        }}>Why this amount?</Button>
+        }}>{tr("Why this amount?", "इतनी रकम क्यों?")}</Button>
         {batch.received_paise > 0 && (
           <Button variant="outline" disabled={disabled} onClick={() => void workflow.runBatchAction({ tool: "receipt", batch_ref: batch.id })}>
-            Preview WhatsApp receipt
+            {tr("Preview WhatsApp receipt", "WhatsApp रसीद जाँचें")}
           </Button>
         )}
       </div>
       {panel === "timeline" && (
-        <section className="settlement-subpanel" aria-label="Financial timeline">
-          <h4>Financial timeline</h4>
+        <section className="settlement-subpanel wage-timeline" aria-label="Batch timeline">
+          <h4>{tr("Batch timeline", "बैच की घटनाएँ")}</h4>
           <p>{batch.quantity} pieces × {money(batch.rate_paise)} = {money(batch.potential_paise)} potential</p>
           {loadFailed && <p>Timeline unavailable. Refresh the dashboard to try again.</p>}
           <ol>
             {timeline?.events.map((event, index) => (
               <li key={index}>
                 <strong>{eventNames[event.type] || event.type}</strong>
-                <small> {new Date(event.at).toLocaleString()}</small>
+                <small>{event.actor} · {dateTime(event.at)}</small>
+                {event.photo_labels && <p>{event.photo_labels.map((label) => label ?? tr("Unlabelled photo", "बिना लेबल की फ़ोटो")).join(", ")}</p>}
                 {event.details && <p lang={language}>{event.details[language]}</p>}
                 {event.reason && <p>{event.reason}</p>}
                 {event.rework_instruction && <p>{language === "hi" ? "दोबारा काम" : "Rework requested"} · {event.rework_instruction}</p>}

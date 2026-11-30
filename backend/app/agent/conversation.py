@@ -1,6 +1,7 @@
 """Build actor-scoped context and route validated proposals to existing services."""
 
 from datetime import datetime
+import re
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -57,7 +58,7 @@ CLARIFICATIONS = {
     "disputed_count": ("How many pieces are disputed? Say zero if none.", "कितने पीस पर विवाद है? कोई नहीं तो शून्य कहें।"),
     "rework_instruction": ("What needs to be done again on the rework pieces?", "इन पीस पर कौन सा काम दोबारा करना है?"),
     "amount": ("How much was the payment in rupees?", "कितने रुपये का भुगतान हुआ?"),
-    "reference": ("What is the payment reference?", "भुगतान का संदर्भ क्या है?"),
+    "reference": ("What reference should I record for this payment?", "इस भुगतान के लिए कौन सा संदर्भ दर्ज करूँ?"),
     "language": ("Would you like Hindi or English?", "आप हिंदी सुनना चाहेंगे या अंग्रेज़ी?"),
     "issue_date": ("When did you receive the work?", "आपको काम कब मिला?"),
     "condition": ("What condition should I record for the photo?", "फ़ोटो में पीस की क्या हालत दर्ज करूँ?"),
@@ -120,7 +121,8 @@ def model_context(db, actor, turn, context, draft):
     # account IDs, and exact confirmation tokens stay within the application.
     records = [
         {
-            "id": row.id, "item": row.item, "contractor": db.get(User, row.contractor_id).name,
+            "id": row.id, "item": row.item,
+            "counterparty": db.get(User, row.contractor_id if actor.role == "worker" else row.worker_id).name,
             "due_date": row.due_date.isoformat(),
             "issued_date": row.issued_date.isoformat() if row.issued_date else None,
             "acknowledged": row.acknowledgement == "acknowledged",
@@ -190,7 +192,9 @@ def merge_followup(proposal, context, review_id):
                 "public_answer": proposal.public_answer,
             })
     if pending.get("tool") == proposal.tool and not proposal.new_draft and (
-        proposal.tool != "return_review" or proposal.batch_ref in (None, pending.get("batch_ref"))
+        proposal.tool not in ("return_review", "payment", "review_payment")
+        or pending.get("batch_ref") is None
+        or proposal.batch_ref in (None, pending["batch_ref"])
     ):
         return Proposal.model_validate({
             **{key: value for key, value in pending.items() if key != "return_version"},
@@ -288,6 +292,16 @@ def handle(db, actor, context, turn, proposal):
     selected = selected_batch(db, actor, turn, context)
     batch_id = proposal.batch_ref or (selected.id if selected else None)
     pending = pending_args(proposal)
+    if tool == "payment":
+        stated = proposal.batch_ref and re.search(
+            rf"(?<![\w-]){re.escape(proposal.batch_ref)}(?![\w-])", turn.text, re.I,
+        )
+        previous = memory(context).get("pending") or {}
+        if not stated:
+            batch_id = previous.get("batch_ref") if previous.get("tool") == "payment" and not proposal.new_draft else None
+            if not batch_id and selected and selected.id == turn.selected_batch:
+                batch_id = selected.id
+            pending.pop("batch_ref", None)
     if tool == "return_review":
         return prepare_return_review(db, actor, context, batch_id, proposal)
     if tool == "edit_settlement":
@@ -308,7 +322,7 @@ def handle(db, actor, context, turn, proposal):
             db, actor, context, current["batch_id"], action,
             {**changes, **patch}, expected_version=current["version"],
         )
-    if proposal.question or tool == "clarify":
+    if (proposal.question and tool != "payment") or tool == "clarify":
         return ask(proposal.question or "intent", pending if tool != "clarify" else None)
     if tool == "history":
         return history.answer(db, actor, proposal.reports, proposal.compare, proposal.explanation) if proposal.reports else ask("history_metric", pending)
@@ -333,18 +347,21 @@ def handle(db, actor, context, turn, proposal):
         elif tool == "photo_save":
             action.update(piece=proposal.piece, condition=proposal.condition, notes=proposal.notes or "")
         return client_commands.handle(db, actor, action)
-    if tool == "review_payment" and not proposal.batch_ref and proposal.amount_paise is not None:
+    if tool == "review_payment" and not proposal.batch_ref and (
+        proposal.amount_paise is not None or not turn.selected_batch
+    ):
         matching = []
         for batch in domain.visible_batches(db, actor):
             review = settlement.pending(db, batch)
-            if review and review.kind == "payment" and review.payload["amount_paise"] == proposal.amount_paise:
+            if review and review.kind == "payment" and (
+                proposal.amount_paise is None or review.payload["amount_paise"] == proposal.amount_paise
+            ):
                 matching.append(batch.id)
-        if batch_id not in matching:
-            batch_id = matching[0] if len(matching) == 1 else None
+        batch_id = turn.selected_batch if turn.selected_batch in matching else matching[0] if len(matching) == 1 else None
         if not matching:
             return batch_review.response(guide(
-                "I couldn't find a pending contractor payment for that amount. Ask the contractor to send a proposal.",
-                "उस रकम का भुगतान प्रस्ताव नहीं मिला। ठेकेदार से प्रस्ताव भेजने को कहें।",
+                "I couldn't find a matching payment awaiting your receipt confirmation.",
+                "आपकी पुष्टि के इंतज़ार में कोई मिलता-जुलता भुगतान नहीं मिला।",
             ))
     photo = None
     if tool == "evidence_lookup" and proposal.latest_photo:
@@ -387,9 +404,10 @@ def handle(db, actor, context, turn, proposal):
     if tool in SETTLEMENT_FIELDS:
         fields = {key: pending[key] for key in SETTLEMENT_FIELDS[tool] if key in pending}
         if tool == "payment":
+            batch = settlement.eligible(db, actor, batch_id, "payment")
             for field, question in (("amount_paise", "amount"), ("reference", "reference")):
                 if field not in fields:
-                    return ask(question, pending)
+                    return {**ask(question, pending), "batch": domain.batch_view(db, batch), "panel": "settlement"}
         else:
             if "accepted" not in fields:
                 return ask("accepted", pending)

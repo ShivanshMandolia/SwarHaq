@@ -21,8 +21,8 @@ export type ActionRequest = {
   action: ClientAction;
 };
 
-export type Section = "work" | "money" | "records" | "pending" | "workers" | "new" | "help" | "back";
+export type Section = "home" | "work" | "money" | "records" | "pending" | "workers" | "returns" | "new" | "help" | "back";
 export type BatchPanel = "settlement" | "timeline" | "receipt" | "evidence" | "capture" | "discrepancies";
 
-export const sections: readonly Section[] = ["work", "money", "records", "pending", "workers", "new", "help", "back"];
+export const sections: readonly Section[] = ["home", "work", "money", "records", "pending", "workers", "returns", "new", "help", "back"];
 export const batchPanels: readonly BatchPanel[] = ["settlement", "timeline", "receipt", "evidence", "capture", "discrepancies"];

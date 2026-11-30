@@ -140,6 +140,23 @@ def visible(db, actor, batch):
     return list(db.scalars(statement.order_by(Evidence.recorded_at, Evidence.id)))
 
 
+def history_snapshots(event, visible_photos, role):
+    if event.type == "evidence_recorded":
+        return [event.payload] if role == "worker" else []
+    snapshots = event.payload.get("snapshots") or [event.payload.get("snapshot")]
+    if role == "worker":
+        return [snapshot for snapshot in snapshots if snapshot]
+    visible = []
+    for snapshot in snapshots:
+        photo = visible_photos.get(snapshot["id"]) if snapshot else None
+        if photo and snapshot["visibility"] in ("shared", "acknowledged") and (
+            snapshot["version"] == photo.version or
+            snapshot["visibility"] == "shared" and photo.visibility == "acknowledged" and snapshot["version"] == photo.version - 1
+        ):
+            visible.append(snapshot)
+    return visible
+
+
 def get(db, actor, batch, evidence_id, *, lock=False):
     statement = select(Evidence).where(
         Evidence.id == evidence_id, Evidence.batch_id == batch.id
@@ -305,8 +322,8 @@ def group_preview(db, batch, rows, review):
     contractor = db.get(User, batch.contractor_id).name
     includes_notes = any(row.notes for row in rows)
     guidance = guide(
-        "Review these photos and confirm once to share them with the assigned contractor.",
-        "ये फ़ोटो जाँचें और ठेकेदार से साझा करने के लिए एक बार पुष्टि करें।",
+        "Would you like to share these photos?",
+        "क्या आप ये फ़ोटो साझा करना चाहते हैं?",
         details={
             "en": f"Share {len(rows)} photos from batch {batch.id} with {contractor}. {photo_descriptions(rows, 'en')}"
                   + (" Their recorded notes will also be shared. You can review them on screen." if includes_notes else ""),
@@ -356,16 +373,16 @@ def group_rows(db, actor, batch, review, *, lock=False):
 def preview(db, batch, row, review):
     instructions = {
         "label": (
-            "Check the new piece label. Send yes to save it, or no to cancel.",
-            "नया पीस लेबल जाँचें। सहेजने के लिए हाँ, या रद्द करने के लिए नहीं भेजें।",
+            "Would you like to save this label?",
+            "क्या आप यह लेबल सहेजना चाहते हैं?",
         ),
         "share": (
-            "Review the photo and notes. Send yes to share this version with the contractor, or no to cancel.",
-            "फ़ोटो और नोट जाँचें। यह संस्करण ठेकेदार से साझा करने के लिए हाँ, या रद्द करने के लिए नहीं भेजें।",
+            "Would you like to share this photo?",
+            "क्या आप यह फ़ोटो साझा करना चाहते हैं?",
         ),
         "acknowledge": (
-            "Review the shared photo. Send yes to record that you saw it, or no to cancel.",
-            "साझा फ़ोटो जाँचें। आपने इसे देखा है यह दर्ज करने के लिए हाँ, या रद्द करने के लिए नहीं भेजें।",
+            "Can you confirm you’ve seen this photo?",
+            "क्या आप पुष्टि करते हैं कि आपने यह फ़ोटो देखी है?",
         ),
     }
     action = review["action"]

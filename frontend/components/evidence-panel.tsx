@@ -20,9 +20,11 @@ type Photo = {
   visibility: "private" | "shared" | "acknowledged";
   version: number;
 };
-type Flag = { label: string; piece: number; condition: Condition; outcome: string; evidence_ids: string[] };
+type Flag = { label: string; piece: number; condition: Condition; outcome: string; evidence_ids: string[]; return_id: string };
 type EvidenceResult = {
   evidence: Photo[];
+  photo_details: Record<string, { uploader: string; shared_at: string | null; acknowledged_at: string | null }>;
+  return_sources: Record<string, { at: string; reason: string; piece_paise: number }>;
   discrepancies: Flag[];
   return_status: "pending" | "confirmed" | null;
   current_rate_paise: number;
@@ -39,6 +41,9 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const worker = user.role === "worker";
+  const hi = workflow.speech.language === "hi";
+  const tr = (en: string, hindi: string) => hi ? hindi : en;
+  const dateTime = (value: string) => new Date(value).toLocaleString(tr("en-IN", "hi-IN"));
   const base = `/batches/${batch.id}/evidence`;
   const disabled = workflow.busy || workflow.clientBusy || !workflow.thread;
 
@@ -71,20 +76,51 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
     if (result?.review) setSelected([]);
   }
 
+  function photoMetadata(photo: Photo) {
+    const meta = data?.photo_details[photo.id];
+    return <div className="record-meta">
+      {meta && <p>{tr("Uploaded by", "फ़ोटो जोड़ी")} {meta.uploader}</p>}
+      <p>{tr("Received by SwarHaq", "स्वर हक़ में दर्ज")} · {dateTime(photo.recorded_at)}</p>
+      {photo.captured_at && <p>{tr("Reported capture time", "बताया गया फ़ोटो का समय")} · {dateTime(photo.captured_at)}</p>}
+      {meta?.shared_at && <p>{tr("Shared", "साझा किया")} · {dateTime(meta.shared_at)}</p>}
+      {meta?.acknowledged_at && <p>{tr("Evidence acknowledged", "फ़ोटो देखने की पुष्टि")} · {dateTime(meta.acknowledged_at)}</p>}
+      {photo.notes && <p>{photo.notes}</p>}
+    </div>;
+  }
+
+  function returnSource(flag: Flag) {
+    const source = data?.return_sources[flag.return_id];
+    if (!source) return null;
+    return <div className="record-meta">
+      <p>{tr("Affected pieces", "संबंधित पीस")} · 1 · {tr("Value at the agreed rate", "तय दर पर रकम")} · {money(source.piece_paise)}</p>
+      <p>{tr("Return record", "वापसी का रिकॉर्ड")} · {dateTime(source.at)}</p>
+      {source.reason && <p>{tr("Recorded reason", "दर्ज कारण")} · {source.reason}</p>}
+    </div>;
+  }
+
   return (
     <section className="settlement-subpanel" aria-label="Batch evidence">
-      <h3>Batch evidence</h3>
+      <h3>{tr("Batch evidence", "बैच का साक्ष्य")} · {batch.id}</h3>
       <p className="muted">A label links a photo to a piece. Review the recorded condition and time alongside the return.</p>
       {failed && <p role="alert">Evidence could not be loaded. Refresh and try again.</p>}
       {worker && panel === "capture" && <EvidenceCapture batch={batch} workflow={workflow} />}
       {panel === "discrepancies" && data && (
         <div className="settlement-subpanel">
-          <h4>Possible discrepancies</h4>
+          <h4>{tr("Possible discrepancies", "संभावित अंतर")}</h4>
           {!data.discrepancies.length && <p>No earlier labelled photo matched the visible return findings.</p>}
           {data.discrepancies.map((flag) => (
             <article key={flag.label} className="info-note">
               <strong>{flag.label}</strong>
               <p>An earlier record shows {conditions[flag.condition].toLowerCase()} on this piece. The {data.return_status} return lists it as {flag.outcome} for the same condition.</p>
+              {returnSource(flag)}
+              {flag.evidence_ids.map((id) => {
+                const photo = data.evidence.find((candidate) => candidate.id === id);
+                return photo && <figure className="evidence-source" key={id}>
+                  <img className="evidence-image" loading="lazy" src={`/api${base}/${id}/photo`}
+                    alt={`${flag.label} · ${conditions[flag.condition]}`} />
+                  <figcaption>{flag.label} · {conditions[flag.condition]}{photoMetadata(photo)}</figcaption>
+                </figure>;
+              })}
               <div className="action-row">
                 {flag.evidence_ids.map((id, index) => (
                   <Button key={id} variant="outline" disabled={disabled}
@@ -92,6 +128,9 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
                     Open earlier photo {index + 1}
                   </Button>
                 ))}
+                <Button variant="outline" disabled={disabled} onClick={() => void workflow.runBatchAction({ tool: "timeline", batch_ref: batch.id })}>
+                  {tr("Open return timeline", "वापसी की घटनाएँ देखें")}
+                </Button>
                 {worker && !workflow.review && (
                   <Button disabled={disabled} onClick={() => void workflow.runBatchAction({ tool: "private_review", batch_ref: batch.id, piece: flag.piece })}>
                     Review private draft
@@ -111,11 +150,12 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
           ))}
           {worker && !!data.review_drafts.length && (
             <div>
-              <h4>Private review drafts</h4>
+              <h4>{tr("Private review drafts", "निजी समीक्षा के मसौदे")}</h4>
               {data.review_drafts.map((draft) => (
                 <details key={draft.id}>
                   <summary>{draft.flags.map((flag) => flag.label).join(", ")} · {new Date(draft.created_at).toLocaleString()}</summary>
-                  {draft.observations.map((item) => <p key={item.id}>{item.label} · {conditions[item.condition]} · {item.notes}</p>)}
+                  {draft.observations.map((item) => <p key={item.id}>{item.label} · {conditions[item.condition]} · {dateTime(item.recorded_at)}{item.notes && ` · ${item.notes}`}</p>)}
+                  {draft.flags.map((flag) => <div key={flag.label}><strong>{flag.label} · {flag.outcome}</strong>{returnSource(flag)}</div>)}
                 </details>
               ))}
             </div>
@@ -143,12 +183,14 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
             }}>
             {photo.label || "Unlabelled photo"} · {conditions[photo.condition]}
           </button>
-          {" "}<span className="badge">{photo.visibility}</span>
+          {" "}<span className={`badge ${photo.visibility === "acknowledged" ? "green" : photo.visibility === "private" ? "private" : ""}`}>
+            {photo.visibility === "private" ? tr("Private", "निजी") : photo.visibility === "shared"
+              ? tr("Shared · acknowledgement pending", "साझा · पुष्टि बाकी") : tr("Acknowledged", "पुष्टि हुई")}
+          </span>
           {opened === photo.id && (
             <>
               <img className="evidence-image" src={`/api${base}/${photo.id}/photo`} alt={`${conditions[photo.condition]} recorded on ${photo.label || "an unlabelled piece"}`} />
-              <p>Recorded {new Date(photo.recorded_at).toLocaleString()}{photo.captured_at ? ` · Reported capture ${new Date(photo.captured_at).toLocaleString()}` : ""}</p>
-              {photo.notes && <p>{photo.notes}</p>}
+              {photoMetadata(photo)}
               {!workflow.review && (
                 <div className="action-row">
                   {worker && (
@@ -166,7 +208,7 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
                     <Button disabled={disabled} onClick={() => void prepare(photo, "share")}>Review sharing</Button>
                   )}
                   {!worker && photo.visibility === "shared" && (
-                    <Button disabled={disabled} onClick={() => void prepare(photo, "acknowledge")}>Review acknowledgement</Button>
+                    <Button disabled={disabled} onClick={() => void prepare(photo, "acknowledge")}>{tr("Review evidence acknowledgement", "फ़ोटो देखने की पुष्टि जाँचें")}</Button>
                   )}
                 </div>
               )}

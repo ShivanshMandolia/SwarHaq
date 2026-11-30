@@ -434,10 +434,6 @@ def wait_confirmation(state):
         return {"intent": "control", "result": result}
     if bare_answer and clarification_open and (turn.reply_language or turn.voice_input):
         return {"intent": "resume", **resume(state)}
-    if state["intent"] == "confirm" and turn.voice_input and not turn.heard_review and not turn.explicit_decision:
-        preview = resume(state)
-        preview["result"]["readback_required"] = True
-        return {"intent": "resume", **preview}
     if not (turn.review_id or current_review or draft_match):
         raise GuidanceError(
             409, "There is no matching draft to confirm. Review a draft first.",

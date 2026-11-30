@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+from time import monotonic, sleep
 from typing import Literal
 
 import httpx
@@ -168,10 +169,17 @@ actual batch IDs from the input or an explicit ID from the transcript. For
 'previous' use the authorized recent batches in order, relative to the selected
 record if applicable. For 'last photo' use evidence_lookup and latest_photo,
 with no batch_ref unless the user specifies which batch's photo they want.
-For a worker reporting 'aaj mujhe 500 rupaye mile hain', use review_payment
-with amount_paise=50000 and an identified batch if any. It opens an existing
-contractor proposal, and cannot create, approve or change a payment. Contractor
-payment takes a batch, amount and reference. Contractor return may include
+When the worker says they have received money, use review_payment with the
+amount and batch only if identified. It opens an existing contractor proposal
+for a separate confirmation. A worker asking about payment history is a read.
+When a contractor reports having paid, handed over or sent money, or asks to
+record payment, use payment. This records a declaration, never transfers money.
+Extract the batch, amount and payment reference only when supplied. Return the
+payment tool with missing fields omitted so the application can ask one follow-up
+at a time. Never infer a batch from unrelated recent records. If the user is
+responding to a payment question, keep the payment tool
+and extract the answer from the new turn. A report of payment is not approval.
+Contractor return may include
 accepted, rejected, rework, disputed, reason and piece findings. Never infer an
 outcome, reference, defect, receipt, consent or unmentioned number of pieces.
 When a contractor wants to start a review of returned work or assess which
@@ -296,25 +304,37 @@ def interpret_photo_answer(stage, text):
 
 
 def generate(context, prompt, output_type, *, timeout, max_tokens=4096, schema=None):
+    deadline = monotonic() + timeout / 1000
+    config = types.GenerateContentConfig(
+        system_instruction=prompt,
+        temperature=0,
+        max_output_tokens=max_tokens,
+        response_mime_type="application/json",
+        response_json_schema=schema,
+    )
     try:
-        with genai.Client(
-            vertexai=False,
-            api_key=os.environ["GEMINI_API_KEY"],
-            http_options=types.HttpOptions(timeout=timeout, retry_options=types.HttpRetryOptions(attempts=1)),
-        ) as client:
-            response = client.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", DEFAULT_MODEL),
-                contents=json.dumps(context, ensure_ascii=False),
-                config=types.GenerateContentConfig(
-                    system_instruction=prompt,
-                    temperature=0,
-                    max_output_tokens=max_tokens,
-                    response_mime_type="application/json",
-                    response_json_schema=schema,
-                ),
-            )
-        return output_type.model_validate_json(response.text or ""), "active"
+        for attempt in range(2):
+            try:
+                with genai.Client(
+                    vertexai=False,
+                    api_key=os.environ["GEMINI_API_KEY"],
+                    http_options=types.HttpOptions(
+                        timeout=max(1, int((deadline - monotonic()) * 1000)),
+                        retry_options=types.HttpRetryOptions(attempts=1),
+                    ),
+                ) as client:
+                    response = client.models.generate_content(
+                        model=os.getenv("GEMINI_MODEL", DEFAULT_MODEL),
+                        contents=json.dumps(context, ensure_ascii=False),
+                        config=config,
+                    )
+                return output_type.model_validate_json(response.text or ""), "active"
+            except errors.APIError as exc:
+                if attempt or exc.code not in (502, 503) or deadline - monotonic() < 2:
+                    raise
+                sleep(0.35)
     except errors.APIError as exc:
+        logger.warning("Gemini returned HTTP %s", exc.code)
         status = {
             400: "invalid_request",
             401: "authentication",

@@ -87,6 +87,8 @@ export type Result = {
     batch_id?: string;
     photos?: { id: string; label: string | null; condition: "stain" | "tear" | "defect" | "other"; notes: string }[];
     return_fields?: ReturnFields;
+    settlement_kind?: "return" | "payment";
+    payment_fields?: { amount_paise: number; reference: string };
     findings?: { label: string; outcome: string; condition: string }[];
   } | null;
 };
@@ -126,7 +128,6 @@ export function useWorkflow(
   const activeClient = useRef(false);
   const readback = useRef<Guidance | null>(null);
   const photoStep = useRef<PhotoStep | null>(null);
-  const photoReadback = useRef<{ token: string; guidance: Guidance } | null>(null);
   const photoSet = useRef<{ batch: string; ids: string[] } | null>(null);
 
   function reset() {
@@ -147,7 +148,6 @@ export function useWorkflow(
     setTourActive(false);
     readback.current = null;
     photoStep.current = null;
-    photoReadback.current = null;
     photoSet.current = null;
     retry.current = null;
   }
@@ -230,11 +230,11 @@ export function useWorkflow(
       speech.changeLanguage(result.conversation.language, false);
     const guidance = result.conversation?.speech ?? result.guidance;
     if (guidance && !keepCapture) {
-      const requiresReadback = Boolean(guidance.details && (
+      const awaitingApproval = Boolean(guidance.details && (
         result.confirmation_required ?? (Boolean(result.review) || result.draft?.status === "ready")
       ));
-      readback.current = requiresReadback ? guidance : null;
-      announce(guidance, false, result.conversation?.reply, requiresReadback);
+      readback.current = awaitingApproval ? guidance : null;
+      announce(guidance, false, result.conversation?.reply, awaitingApproval);
     }
   }
 
@@ -321,11 +321,7 @@ export function useWorkflow(
     const step = batchPanel === "capture" && !batchControl && !historyFilter && !tourControl && submission !== "decision"
       ? photoStep.current : null;
     const lastPrompt = speech.message?.guidance.text[speech.language];
-    if (step && submission === "live" && lastPrompt && isPromptEcho(text, lastPrompt)) return;
-    const exactPhoto = photoReadback.current;
-    const heard = speech.heardReview(step?.stage === "review"
-      ? exactPhoto?.token === step.token ? exactPhoto.guidance : null
-      : readback.current);
+    if (submission === "live" && lastPrompt && isPromptEcho(text, lastPrompt)) return;
     speech.prepareForTurn();
     const result = await mutate("/voice/turn", {
       text,
@@ -342,7 +338,7 @@ export function useWorkflow(
       ...(selectedBatch && batchPanel ? { batch_panel: batchPanel } : {}),
       ...(step ? { photo_step: step } : {}),
       ...(submission === "auto" || submission === "live" || submission === "wispr" ? { auto_submitted: true } : {}),
-      ...(submission === "live" || submission === "wispr" ? { voice_input: submission, heard_review: heard } : {}),
+      ...(submission === "live" || submission === "wispr" ? { voice_input: submission } : {}),
       ...(submission === "decision" ? { explicit_decision: true } : {}),
       ...(review ? { review_id: review.id } : {}),
       ...(draft && !["committed", "cancelled"].includes(draft.status)
@@ -383,12 +379,8 @@ export function useWorkflow(
     consumeClientAction: (id: number) => setClientAction((current) => current?.id === id ? null : current),
     setPhotoStep: (step: PhotoStep | null) => {
       photoStep.current = step;
-      if (photoReadback.current?.token !== step?.token) photoReadback.current = null;
     },
-    announcePhotoReview: (token: string, guidance: Guidance) => {
-      photoReadback.current = { token, guidance };
-      announce(guidance, false, guidance, true);
-    },
+    announcePhotoReview: (guidance: Guidance) => announce(guidance, false, guidance, true),
     updateClientBusy,
     acceptsVoiceTurn: () => !!thread && !activeRequest.current && !activeClient.current && !speech.isActive(),
     pendingVoiceReview: () => readback.current,

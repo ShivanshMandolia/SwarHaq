@@ -5,10 +5,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 from sqlalchemy import select
 
-from . import domain
+from . import domain, evidence
 from .batch_review import response
 from .guidance import GuidanceError, amount, guide
-from .models import Event, Evidence, SettlementProposal, uid
+from .models import Event, Evidence, SettlementProposal, User, uid
 from .piece_labels import PieceFinding, piece_label
 from .transactions import digest
 
@@ -198,17 +198,20 @@ def details_for(payload, kind, language, *, include_terms=False):
 
 def preview(db, batch, review):
     worker_review = review["action"] == "review"
+    if worker_review:
+        question = (
+            ("Did you receive the payment shown on screen?", "क्या स्क्रीन पर दिखाया गया भुगतान आपको मिला?")
+            if review["kind"] == "payment"
+            else ("Do you confirm the accepted pieces shown on screen?", "क्या आप स्क्रीन पर दिखाए गए स्वीकार किए गए पीस की पुष्टि करते हैं?")
+        )
+    else:
+        question = (
+            ("Would you like to send this payment declaration to the worker?", "क्या आप भुगतान की यह जानकारी कामगार को भेजना चाहते हैं?")
+            if review["kind"] == "payment"
+            else ("Would you like to send this return proposal to the worker?", "क्या आप वापसी का यह प्रस्ताव कामगार को भेजना चाहते हैं?")
+        )
     guidance = guide(
-        (
-            "Review the proposal. Send yes if you agree, no to decline it, or cancel to leave it pending."
-            if worker_review
-            else "Check the proposal. Send yes to submit it to the worker, or no to cancel."
-        ),
-        (
-            "प्रस्ताव जाँचें। सहमत हों तो हाँ, असहमत हों तो नहीं, या बाद में फैसला करने के लिए रद्द करें।"
-            if worker_review
-            else "प्रस्ताव जाँचें। कामगार को भेजने के लिए हाँ, या रद्द करने के लिए नहीं भेजें।"
-        ),
+        *question,
         details={
             lang: details_for(review["payload"], review["kind"], lang, include_terms=True)
             for lang in ("en", "hi")
@@ -222,9 +225,11 @@ def preview(db, batch, review):
             "id": review["id"],
             "guidance": guidance,
             "batch_id": batch.id,
+            "settlement_kind": review["kind"],
             "negative_label": "Decline proposal" if worker_review else None,
             **({"return_fields": {key: value for key, value in review["payload"].items() if key != "rate_paise"}}
                if review["action"] == "return" else {}),
+            **({"payment_fields": review["payload"]} if review["action"] == "payment" else {}),
             "findings": [
                 {**item, "label": piece_label(batch.id, item["piece"])}
                 for item in review["payload"].get("findings", [])
@@ -395,11 +400,19 @@ def decide(db, actor, context, review_id, decision, request_id):
 def timeline(db, actor, batch_id):
     batch = domain.get_batch(db, actor, batch_id)
     events = domain.batch_events(db, batch)
+    visible_photos = {photo.id: photo for photo in evidence.visible(db, actor, batch)}
     rows = []
     for event in events:
         payload = event.payload
+        entry = {"type": event.type, "at": event.created_at.isoformat(), "actor": db.get(User, event.actor_id).name}
         if event.type.startswith("issue_") or event.type == "demo_issue":
-            rows.append({"type": event.type, "at": event.created_at.isoformat()})
+            if actor.role == "contractor" and event.type == "issue_recorded" and payload.get("snapshot", {}).get("visibility") == "private":
+                continue
+            rows.append(entry)
+        elif event.type.startswith("evidence_"):
+            snapshots = evidence.history_snapshots(event, visible_photos, actor.role)
+            if snapshots:
+                rows.append({**entry, "photo_labels": [photo["label"] for photo in snapshots]})
         elif event.type.startswith(("return_", "payment_")) or event.type in ("demo_outcome", "demo_payment_confirmed"):
             kind = (
                 "return"
@@ -408,8 +421,7 @@ def timeline(db, actor, batch_id):
             )
             rows.append(
                 {
-                    "type": event.type,
-                    "at": event.created_at.isoformat(),
+                    **entry,
                     "details": {
                         lang: details_for(
                             {
@@ -435,7 +447,7 @@ def timeline(db, actor, batch_id):
         "batch": domain.batch_view(db, batch),
         "events": rows,
         "pending": (
-            {"kind": current.kind, "payload": current.payload} if current else None
+            {"kind": current.kind, "payload": current.payload, "at": current.created_at.isoformat()} if current else None
         ),
     }
 
@@ -536,18 +548,21 @@ def receipt(db, actor, batch_id):
             "साझा करने से पहले भुगतान मिलने की पुष्टि ज़रूरी है।",
         )
     labels = {
-        "en": ("Confirmed payable", "Confirmed received", "Confirmed outstanding"),
-        "hi": ("पुष्टि हुई मज़दूरी", "मिला भुगतान", "पुष्टि हुई बाकी रकम"),
+        "en": ("Confirmed payable", "Confirmed received", "Confirmed outstanding", "Conditional rework", "Disputed", "Rejected"),
+        "hi": ("पुष्टि हुई मज़दूरी", "मिला भुगतान", "पुष्टि हुई बाकी रकम", "शर्त वाला दोबारा काम", "विवादित रकम", "अस्वीकृत काम"),
     }
     return {
         "text": {
             lang: "\n".join(
                 [
                     f"SwarHaq · {batch.id}",
+                    batch.item,
+                    (f"{batch.quantity} pieces at {amount(batch.rate_paise, lang)} each. {row['outcomes']['accepted']} accepted."
+                     if lang == "en" else f"{batch.quantity} पीस, प्रति पीस {amount(batch.rate_paise, lang)}। {row['outcomes']['accepted']} पीस स्वीकृत।"),
                     *[
                         f"{label}: {amount(row[key], lang)}"
                         for label, key in zip(
-                            names, ("payable_paise", "received_paise", "balance_paise")
+                            names, ("payable_paise", "received_paise", "balance_paise", "rework_paise", "disputed_paise", "rejected_paise")
                         )
                     ],
                 ]

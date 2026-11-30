@@ -74,9 +74,7 @@ def test_group_sharing_confirms_exact_photos_once_and_leaves_separate_acknowledg
     assert evidence(contractor)["evidence"] == []
 
     staged = turn(worker, phrase, **context).json()["review"]
-    spoken = turn(worker, "haan", review_id=staged["id"], voice_input="wispr").json()
-    assert spoken["readback_required"] and evidence(contractor)["evidence"] == []
-    confirmation = {"review_id": staged["id"], "voice_input": "wispr", "heard_review": True, "request_id": str(uuid4())}
+    confirmation = {"review_id": staged["id"], "voice_input": "wispr", "request_id": str(uuid4())}
     response = turn(worker, "haan", **confirmation)
     assert response.status_code == 200 and "Shared 2 photos" in response.json()["response_text"]
     assert turn(worker, "haan", **confirmation).json() == response.json()
@@ -87,6 +85,66 @@ def test_group_sharing_confirms_exact_photos_once_and_leaves_separate_acknowledg
     acknowledgement = command(contractor, "acknowledge evidence A104/08")["review"]
     command(contractor, "haan", acknowledgement)
     assert all(photo["visibility"] == "acknowledged" for photo in evidence(contractor)["evidence"])
+
+
+def test_final_workspace_flow_keeps_wages_events_and_evidence_scoped(clients):
+    from .test_phase2 import confirm, form
+
+    worker, contractor, _, _ = clients
+    batch = confirm(worker, form(worker, alias="A104")).json()["batch"]
+    assert contractor.get("/batches/A104/timeline").status_code == 404
+    command(worker, "haan", command(worker, "share batch A104")["review"])
+    command(contractor, "haan", command(contractor, "acknowledge batch A104")["review"])
+    batch = worker.get("/batches/A104").json()
+    photos = [upload(worker, batch, number)["evidence"] for number in (4, 9)]
+    private = upload(worker, batch, 12, "tear")["evidence"]
+    selection = {"thread_id": "settlement-thread", "request_id": str(uuid4()),
+                 "photos": [{"id": photo["id"], "version": photo["version"]} for photo in photos]}
+    assert worker.get("/dashboard").json()["awaiting_evidence"] == {}
+    assert contractor.get("/dashboard").json()["awaiting_evidence"] == {}
+    review = worker.post("/batches/A104/evidence/prepare-share", json=selection).json()["review"]
+    command(worker, "haan", review)
+    assert contractor.get("/dashboard").json()["awaiting_evidence"] == {"A104": 2}
+    for index, label in enumerate(("04", "09"), 1):
+        command(contractor, "haan", command(contractor, f"acknowledge evidence A104/{label}")["review"])
+        assert contractor.get("/dashboard").json()["awaiting_evidence"] == ({"A104": 1} if index == 1 else {})
+    assert contractor.get(f"/batches/A104/evidence/{private['id']}/photo").status_code == 404
+    batch = worker.get("/batches/A104").json()
+    returned = prepare(contractor, batch, "return", {
+        "accepted": 19, "rework": 4, "disputed": 2, "reason": "Stains",
+        "findings": [{"piece": piece, "condition": "stain", "outcome": "disputed"} for piece in (4, 9)],
+    })
+    pending = command(contractor, "haan", returned["review"])["batch"]
+    accepted = command(worker, "haan", prepare(worker, pending, "review")["review"])["batch"]
+    assert [accepted[key] for key in ("potential_paise", "payable_paise", "rework_paise", "disputed_paise", "unresolved_paise")] == [
+        200000, 152000, 32000, 16000, 48000,
+    ]
+    command(worker, "haan", command(worker, "draft dispute review A104/04")["review"])
+    worker_evidence = evidence(worker)
+    assert [item["piece"] for item in worker_evidence["discrepancies"]] == [4, 9]
+    assert worker_evidence["return_sources"][worker_evidence["discrepancies"][0]["return_id"]]["piece_paise"] == 8000
+    assert worker_evidence["review_drafts"] and evidence(contractor)["review_drafts"] == []
+    assert set(evidence(contractor)["photo_details"]) == {photo["id"] for photo in photos}
+    for photo in evidence(contractor)["photo_details"].values():
+        assert photo["uploader"] and photo["shared_at"] and photo["acknowledged_at"]
+
+    payment = prepare(contractor, accepted, "payment", {"amount_paise": 152000, "reference": "fictional-cash"})
+    declared = command(contractor, "haan", payment["review"])["batch"]
+    assert (declared["received_paise"], declared["balance_paise"], declared["settlement_pending"]) == (0, 152000, "payment")
+    receipt = prepare(worker, declared, "review")["review"]
+    paid = command(worker, "haan", receipt)["batch"]
+    command(worker, "haan", receipt, status=409)
+    assert (paid["received_paise"], paid["balance_paise"], paid["unresolved_paise"]) == (152000, 0, 48000)
+    assert worker.get("/batches/A104").json() == contractor.get("/batches/A104").json()
+    for client in (worker, contractor):
+        timeline = client.get("/batches/A104/timeline").json()["events"]
+        assert all(event["actor"] and event["at"] for event in timeline)
+        assert sum(event["type"] == "evidence_acknowledge" for event in timeline) == 2
+        assert ("evidence_recorded" in {event["type"] for event in timeline}) == (client is worker)
+        assert timeline[-1]["type"] == "payment_confirmed"
+    text = worker.get("/batches/A104/receipt").json()["text"]["en"]
+    assert all(value in text for value in ("25 pieces", "19 accepted", "1520", "320", "160"))
+    assert "fictional-cash" not in text and "A104/04" not in text
 
 
 def return_with_findings(worker, contractor, alias, pieces):

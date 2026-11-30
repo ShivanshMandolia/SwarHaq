@@ -248,13 +248,13 @@ def test_partial_payment_proposal_survives_a_clarification(clients, monkeypatch)
     def adapter(context):
         if context["transcript"] == "It was cash envelope K2.":
             assert context["pending_proposal"]["amount_paise"] == 50000
-            assert context["previous_question"]["en"] == "What is the payment reference?"
+            assert context["previous_question"]["en"] == "What reference should I record for this payment?"
             return Proposal(tool="payment", reference="cash envelope K2"), "active"
         return Proposal(tool="payment", batch_ref="A104", amount_paise=50000), "active"
 
     propose_with(monkeypatch, adapter)
-    question = turn(contractor, "I handed over five hundred for this batch.").json()
-    assert question["guidance"]["text"]["en"] == "What is the payment reference?"
+    question = turn(contractor, "I handed over five hundred for this batch.", selected_batch="A104").json()
+    assert question["guidance"]["text"]["en"] == "What reference should I record for this payment?"
     review = turn(contractor, "It was cash envelope K2.").json()
     assert review["confirmation_required"] and review["review"]
     assert worker.get("/batches/A104").json()["settlement_pending"] is None

@@ -374,4 +374,6 @@ def answer(db, actor, filters, compare, explanation=None):
     navigation = "money" if metrics <= money_reports or metrics <= set(OPEN_PROPOSALS) else "work"
     if actor.role == "contractor" and metrics in ({"pending"}, {"workers"}):
         navigation = "pending" if metrics == {"pending"} else "workers"
+    elif actor.role == "contractor" and metrics in ({"returned"}, {"pending_returns"}):
+        navigation = "returns"
     return batch_review.response(guidance, history=rows, navigation=navigation)

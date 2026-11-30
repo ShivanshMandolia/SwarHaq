@@ -271,6 +271,7 @@ export function DraftReview({
   if (["committed", "cancelled"].includes(draft.status)) return null;
   return (
     <section
+      id="draft-review"
       className="panel draft-panel"
       aria-labelledby="draft-heading"
       lang={speech.language}
@@ -725,10 +726,9 @@ export function Composer({
       aria-label={hi ? "बोलकर या लिखकर कमांड दें" : "Voice and text commands"}
     >
       <div className="composer-heading">
-        <AudioLines size={20} />
-        <strong lang={speech.language}>
-          {hi ? "आवाज़ और लिखित कमांड" : "Voice and text commands"}
-        </strong>
+        <span className="composer-title"><AudioLines size={21} aria-hidden="true" />
+          <strong lang={speech.language}>{hi ? "स्वर हक़ से पूछें" : "Ask SwarHaq"}</strong>
+        </span>
         {mode === "manual" ? <>
           <Button ref={startButton} type="button" className="voice-mode-toggle" aria-describedby="live-input-privacy"
             disabled={!live.available || waiting} onClick={() => startVoice("live", workflow.languagePreference)}>
@@ -741,7 +741,7 @@ export function Composer({
           </Button>
           {!live.available && <span>{hi ? "इस ब्राउज़र में लाइव माइक उपलब्ध नहीं है।" : "Live microphone is unavailable in this browser."}</span>}
         </> : <Button variant="outline" type="button" onClick={endVoice}>{hi ? "बातचीत खत्म करें" : "End voice conversation"}</Button>}
-        <span aria-live="polite">{aiLabel}</span>
+        <span className="composer-provider" aria-live="polite">{aiLabel}</span>
       </div>
       {mode === "manual" && live.available && !choosingLanguage && <p id="live-input-privacy" lang={speech.language}>{hi
         ? "ब्राउज़र माइक की अनुमति माँग सकता है और आवाज़ पहचानने के लिए ऑनलाइन सेवा इस्तेमाल कर सकता है। SwarHaq ऑडियो रिकॉर्डिंग नहीं रखता।"
@@ -766,11 +766,6 @@ export function Composer({
               ? "अपने आप भेजना चालू हो तो Wispr Flow की पूरी पंक्ति भेजी जाएगी। सहेजने के लिए अलग से पुष्टि करें।"
               : "With auto-send on, completed Wispr Flow pastes are sent for the whole conversation."}
           </p>
-          <label lang={speech.language}>
-            <input type="checkbox" checked={speech.autoDetails}
-              onChange={(event) => speech.changeAutoDetails(event.target.checked)} />
-            {hi ? " इस सत्र में निजी विवरण भी अपने आप बोलें" : " Automatically read private details aloud in this session"}
-          </label>
           <div className="voice-language-choices">
             <Button type="button" variant="outline" onClick={() => startVoice("wispr", "auto")}>{hi ? "अपने आप" : "Automatic"}</Button>
             <Button ref={hi ? undefined : languageChoice} type="button" lang="en" onClick={() => startVoice("wispr", "en")}>
@@ -785,11 +780,6 @@ export function Composer({
       {mode === "live" && (
         <div className="voice-turn" lang={speech.language}>
           <p role="status">{liveLabels[live.status][speech.language]} {live.interim && <span>{live.interim}</span>}</p>
-          <label>
-            <input type="checkbox" checked={speech.autoDetails}
-              onChange={(event) => speech.changeAutoDetails(event.target.checked)} />
-            {" "}{hi ? " इस सत्र में निजी जवाब भी बोलें" : "Speak private replies aloud in this session"}
-          </label>
         </div>
       )}
       {voiceMode && (
@@ -818,17 +808,17 @@ export function Composer({
           <textarea
             id="command"
             ref={field}
-            rows={2}
+            rows={1}
             maxLength={2000}
             aria-describedby="voice-command-help"
             placeholder={
               hi
                 ? role === "worker"
-                  ? "जैसे: असलम ने 25 ब्लाउज़ दिए, दर 80 रुपये, शुक्रवार तक…"
-                  : "जैसे: मेरा हिसाब खोलो…"
+                  ? "मेरी कितनी मज़दूरी बाकी है?"
+                  : "किस भुगतान की पुष्टि बाकी है?"
                 : role === "worker"
-                  ? "Try: Aslam gave 25 blouse, rate 80 rupees, Friday…"
-                  : "Try: show A104, or mera hisaab dikhao…"
+                  ? "How much am I still owed?"
+                  : "Which payments are awaiting confirmation?"
             }
             value={workflow.command}
             onBlur={cancelAutoSend}
@@ -886,6 +876,11 @@ export function Composer({
           </Button>
         </div>
       </form>
+      {!waiting && !speech.speaking && workflow.pendingVoiceReview() && (
+        <p className="voice-approval" role="status" lang={speech.language}>
+          {hi ? "आपकी पुष्टि का इंतज़ार है" : "Awaiting your confirmation"}
+        </p>
+      )}
       {pendingSend && (
         <div className="voice-pending">
           <span role="status">{hi ? "कमांड भेजने वाली है…" : "Sending dictation shortly…"}</span>
