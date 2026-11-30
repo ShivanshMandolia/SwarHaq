@@ -8,7 +8,7 @@ from sqlalchemy import select
 from .. import batch_review, batches, domain, evidence, evidence_analysis, settlement
 from ..guidance import QUESTIONS, GuidanceError, guide
 from ..models import User
-from . import client_commands
+from . import client_commands, history
 from .intent import Proposal, allowed_tools
 
 RECORD_LIMIT = 12
@@ -37,6 +37,8 @@ CLIENT_ACTIONS = {
 }
 
 CLARIFICATIONS = {
+    "history_date": ("Do you mean that date this month? You can also tell me the month and year.", "क्या आप इस महीने की उस तारीख की बात कर रहे हैं? महीना और साल भी बता सकते हैं।"),
+    "history_metric": ("Would you like to hear about the work from that day, payments received, or both?", "उस तारीख का काम बताऊँ, मिला भुगतान बताऊँ, या दोनों?"),
     "intent": ("What would you like me to help with?", "मैं किस काम में आपकी मदद करूँ?"),
     "batch": ("Which batch do you mean?", "आप किस बैच की बात कर रहे हैं?"),
     "contractor": ("Which contractor gave you the work?", "आपको काम किस ठेकेदार ने दिया?"),
@@ -57,8 +59,13 @@ for question, field in (("item", "item"), ("quantity", "quantity"), ("rate", "ra
 
 
 def ask(question, pending=None):
+    wording = CLARIFICATIONS[question]
+    if question == "history_date" and pending and pending.get("reports"):
+        candidate = pending["reports"][0].get("start")
+        if candidate and pending["reports"][0].get("end") == candidate:
+            wording = (f"Do you mean {candidate}? If not, which date?", f"क्या आप {candidate} की बात कर रहे हैं? अगर दूसरी तारीख है तो बताइए।")
     return {
-        **batch_review.response(guide(*CLARIFICATIONS[question])),
+        **batch_review.response(guide(*wording)),
         "_question": question,
         "_pending": pending,
     }
@@ -92,7 +99,7 @@ def model_context(db, actor, turn, context, draft):
     if draft:
         draft_view = batches.draft_view(db, draft)
         active = {
-            "fields": {k: v for k, v in draft.fields.items() if k != "contractor_id"},
+            "fields": {k: v for k, v in draft.fields.items() if k not in ("contractor_id", "material_notes")},
             "contractor": db.get(User, draft.fields["contractor_id"]).name if draft.fields.get("contractor_id") else None,
             "missing": draft_view["missing"],
             "status": draft.status,
@@ -106,6 +113,7 @@ def model_context(db, actor, turn, context, draft):
             "id": row.id, "item": row.item, "contractor": db.get(User, row.contractor_id).name,
             "due_date": row.due_date.isoformat(),
             "issued_date": row.issued_date.isoformat() if row.issued_date else None,
+            "acknowledged": row.acknowledgement == "acknowledged",
         }
         for row in recent
     ]
@@ -119,6 +127,12 @@ def model_context(db, actor, turn, context, draft):
     question = saved.get("question")
     if not question and active and active["missing"]:
         question = QUESTIONS[active["missing"][0]]["text"]
+    exact = context.batch_review or {}
+    review = {
+        **{key: exact[key] for key in ("module", "action", "kind", "batch_id") if key in exact},
+        "terms": {k: v for k, v in (exact.get("payload") or {}).items()
+                  if k in ("accepted", "rework", "rejected", "disputed", "amount_paise")},
+    } if exact else None
     return {
         "transcript": turn.text,
         "local_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
@@ -127,7 +141,13 @@ def model_context(db, actor, turn, context, draft):
         "previous_question": question,
         "recent_turns": saved.get("turns", []),
         "active_draft": active,
-        "pending_proposal": saved.get("pending"),
+        "pending_proposal": {k: v for k, v in (saved.get("pending") or {}).items() if k not in ("notes", "material_notes", "findings", "reference")},
+        "ready_for_confirmation": bool(context.batch_review or (draft and draft.status == "ready")),
+        "current_review": review,
+        "approval_interrupted": bool(saved.get("blocked_review") or saved.get("blocked_draft")),
+        "unfinished_tool": (saved.get("parked") or {}).get("pending", {}).get("tool"),
+        "preferred_language": turn.reply_language,
+        "previous_reports": saved.get("reports"),
         "selected_batch": selected.id if selected else None,
         "selected_photo": selected_photo,
         "authorized_recent_batches_newest_first": records,
@@ -142,6 +162,16 @@ def merge_followup(proposal, context):
             **pending,
             **proposal.model_dump(exclude_unset=True, exclude_none=True, exclude={"question"}),
             "question": proposal.question,
+        })
+    review = context.batch_review or {}
+    if (
+        proposal.tool in SETTLEMENT_FIELDS and review.get("module") == "settlement"
+        and review.get("action") == proposal.tool and proposal.batch_ref in (None, review["batch_id"])
+    ):
+        fields = {key: value for key, value in review["payload"].items() if key in SETTLEMENT_FIELDS[proposal.tool]}
+        return Proposal.model_validate({
+            "batch_ref": review["batch_id"], **fields,
+            **proposal.model_dump(exclude_unset=True, exclude_none=True),
         })
     return proposal
 
@@ -177,11 +207,17 @@ def issue_fields(db, actor, proposal):
 
 def handle(db, actor, context, turn, proposal):
     tool = proposal.tool
+    if tool == "help":
+        return batch_review.response(guide(*history.TOPICS[proposal.help_topic]))
+    if tool == "end_session":
+        return batch_review.response(guide("Okay, I’ll stop listening now.", "ठीक है, अब मैं सुनना बंद करती हूँ।"), end_voice_session=True)
     selected = selected_batch(db, actor, turn, context)
     batch_id = proposal.batch_ref or (selected.id if selected else None)
     pending = pending_args(proposal)
     if proposal.question or tool == "clarify":
         return ask(proposal.question or "intent", pending if tool != "clarify" else None)
+    if tool == "history":
+        return history.answer(db, actor, proposal.reports, proposal.compare) if proposal.reports else ask("history_metric", pending)
     if tool == "cancel_request":
         return batch_review.response(guide(
             "To drop the current request, say cancel in a separate turn or use the cancel button.",
@@ -296,7 +332,7 @@ def handle(db, actor, context, turn, proposal):
     return evidence.prepare(db, actor, context, batch_id, photo.id, EVIDENCE_ACTIONS[tool], piece=proposal.new_piece)
 
 
-def record_turn(context, turn, result, active, intent):
+def record_turn(context, turn, result, active, intent, proposal=None):
     saved = memory(context)
     guidance = result.get("guidance") or {}
     question = result.pop("_question", None)
@@ -317,19 +353,37 @@ def record_turn(context, turn, result, active, intent):
     blocked_draft = saved.get("blocked_draft")
     if review:
         blocked_review = None
-    elif question and intent != "control":
+    elif intent != "control":
         blocked_review = (context.batch_review or {}).get("id")
     if result.get("confirmation_required") and draft.get("status") == "ready":
         blocked_draft = None
-    elif question and intent != "control":
-        blocked_draft = exact_draft
+    elif intent != "control":
+        blocked_draft = exact_draft if active and active.status == "ready" else None
+    parked = saved.get("parked")
+    if intent not in ("control", "resume", "cancel") and saved.get("pending"):
+        old = saved["pending"]
+        if old["tool"] not in ("history", "clarify") and (not proposal or proposal.tool != old["tool"]):
+            parked = {"pending": old, "question_key": saved.get("question_key")}
+    if intent in ("resume", "cancel"):
+        parked = None
     context.voice_context = {
+        "language": (result.get("conversation") or {}).get("language") or saved.get("language"),
         "batch": (result.get("batch") or {}).get("id") or turn.selected_batch or saved.get("batch"),
         "question": question,
+        "question_key": saved.get("question_key") if intent == "control" else (result.get("conversation") or {}).get("clarification"),
         "pending": pending,
+        "parked": parked,
         "blocked_review": blocked_review,
         "blocked_draft": blocked_draft,
+        "reports": (
+            [item.model_dump(mode="json", exclude_none=True) for item in proposal.reports]
+            if result.get("history") and proposal else saved.get("reports")
+        ),
         "turns": [*saved.get("turns", []), {
-            "user": turn.text[:500], "agent": (guidance.get("text") or {}).get("en"),
+            "user": (
+                f"[{proposal.tool} request]" if proposal and (
+                    proposal.notes or proposal.material_notes or proposal.reference or proposal.findings
+                ) else turn.text[:500]
+            ), "agent": (guidance.get("text") or {}).get("en"),
         }][-HISTORY_LIMIT:],
     }

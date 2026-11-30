@@ -11,7 +11,7 @@ The idea is to connect each batch's terms to its later returns, acceptance and p
 - Separate worker and contractor sign-in and dashboards, backed by one PostgreSQL database.
 - Batch details and a consistent breakdown of potential value, confirmed wages, received payments and outstanding balance.
 - Private or shared batch creation with quantity, integer-paise rate, deadline, material notes and versioned terms.
-- A persistent voice panel for Wispr Flow Desktop dictation and typed commands, with an explicit spoken Send option.
+- Live Voice through supported browsers, Wispr Flow Desktop dictation, and manual typing and forms.
 - Hindi and English spoken guidance for navigation, missing details, draft confirmation, corrections and completed actions. Hinglish commands work with either output language.
 - A bounded English/Hinglish parser, clarification, corrections and a separate yes/no confirmation turn.
 - Exact-version contractor acknowledgement or decline, retaining the worker's record.
@@ -48,21 +48,21 @@ Use separate browser profiles for simultaneous roles. All names, records and cre
 
 ## Voice and optional AI
 
-1. Sign in, select **Start voice conversation**, and choose **English** or **हिन्दी**. Clear **Automatically send finished dictation** if you prefer manual Send.
-2. Wait for **Your turn**, then use your configured Wispr Flow Desktop shortcut or controls. Say `show S001` and finish dictation in Wispr Flow. With auto-send enabled, SwarHaq sends the single-line transcript after a short cancellation window.
-3. Confirm separately with `haan`, `nahi` or `cancel`. The selected reply language stays in effect. SwarHaq restores focus after each reply.
+1. Select **Start Live Voice** and grant browser microphone permission if prompted. Wait for **Listening**, speak naturally and pause at the end of each turn. SwarHaq submits the final transcript, speaks and returns to listening. Browser recognition can use an online service. SwarHaq stores no audio recordings.
+2. Select **Start Wispr Flow** for Desktop dictation. Choose a reply language and whether to auto-send. Wait for **Your turn**, use your configured shortcut and finish dictation as usual.
+3. Type and select **Send**, or use a form or button. **Search work and payments** on the Work screen supports dates, garment and counterparty filters without an AI key.
 
 When Wispr Flow delivers completed dictation as a native single-line paste, SwarHaq sends it after a short cancellation window and focuses the field again after each spoken reply. Press Escape, edit the transcript, or select **Cancel auto-send** to keep the text in the field. Use **Send** for ordinary typing or if your Wispr Flow setup inserts text differently. The optional `bhejo` marker still works in voice mode.
 
-Keep dictating when a draft or review is ready. To approve it, use its confirmation button, or dictate a separate `haan` and press **Send**. Select **End voice conversation** when you are finished. Enable automatic private readback at setup or in **Voice options** to hear draft details and wage amounts in the current session.
+To approve by voice, enable **Speak private details aloud in this session**, listen to the proposal and give a separate, unambiguous answer. You can also review the terms and confirm with the button. After an unrelated question, the agent reads back the proposal again before spoken approval. Say “stop the conversation” or use **End voice conversation** to finish.
 
-Choose **English** or **हिन्दी**, or say `language Hindi`. Language and speed are remembered on this device. Use **Test voice** to enable audio and play a built-in sample in the selected language. SwarHaq usually tries browser speech first and switches to the built-in voice if the browser has no matching voice or reports a playback failure. If Test voice works but normal replies stay silent, select **Voice options → Voice source → Built-in voice**. Playback status appears next to the controls. Check the tab mute setting and your device's audio output if completed playback is silent.
+Choose **Automatic**, **English** or **हिन्दी**, or ask “Hindi mein samjhao.” Language and speed are remembered on this device. The microphone uses the current Hindi or Indian English locale, and mixed-language recognition depends on the browser. **Test voice** plays the selected language. Browser speech is tried first, with a same-language on-device fallback. You can select that voice directly under **Voice options → Voice source**.
 
 Say `replay` or press **Replay** for the last general response. **Stop** interrupts playback and **Mute** turns it off. Use **Read details aloud** for private quantities, rates, dates or balances, or enable **Speak private details aloud in this session** in Voice options. Private details stay on the device. The built-in voice runs in the browser and needs no API key. The text remains visible.
 
 For camera capture, say `open camera A104`, grant browser permission, and wait for the preview. Say `take photo`, then `save photo piece 04 condition stain`. A file upload and the manual capture form are available. To share a receipt, say `receipt A104`, review the preview, then say `prepare WhatsApp A104`. Open WhatsApp, choose the recipient and send it yourself.
 
-Gemini handles natural-language conversation when configured. See [docs/COMMANDS.md](docs/COMMANDS.md) for the built-in commands available without a key.
+With Gemini configured, ask “Pichle hafte kitne paise mile?”, “Show me the ledger for the twenty-first”, or “What do I do if fabric arrives stained?” You can compare periods or switch topics and return to a draft. See [local commands](docs/COMMANDS.md) and the [Phase 4.1 verification report](docs/phase-41-acceptance.md).
 
 ## Architecture
 

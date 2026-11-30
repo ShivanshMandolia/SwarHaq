@@ -8,7 +8,7 @@ from sqlalchemy import select
 from . import domain
 from .batch_review import response
 from .guidance import GuidanceError, amount, guide
-from .models import Event, SettlementProposal, uid
+from .models import Event, Evidence, SettlementProposal, uid
 from .piece_labels import PieceFinding, piece_label
 from .transactions import digest
 
@@ -308,6 +308,18 @@ def decide(db, actor, context, review_id, decision, request_id):
         )
         db.add(proposal)
         status = "proposed"
+    event_metadata = {}
+    if kind == "return" and status == "proposed":
+        pieces = {item["piece"] for item in payload.get("findings", [])}
+        # The batch lock serializes uploads, relabels, and this return.
+        # Capture their actual ordering even if the host clock changes.
+        associations = db.scalars(select(Evidence).where(
+            Evidence.batch_id == batch.id, Evidence.piece_no.in_(pieces),
+            Evidence.labelled_at.is_not(None),
+        )) if pieces else ()
+        event_metadata["evidence_at_return"] = {
+            photo.id: photo.labelled_at.isoformat() for photo in associations
+        }
     db.add(
         Event(
             batch_id=batch.id,
@@ -315,6 +327,7 @@ def decide(db, actor, context, review_id, decision, request_id):
             type=f"{kind}_{status}",
             payload={
                 **payload,
+                **event_metadata,
                 "proposal_id": proposal.id,
                 "batch_version": batch.version,
                 "snapshot_hash": proposal.snapshot_hash,

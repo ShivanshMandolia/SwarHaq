@@ -24,6 +24,7 @@ import {
   DraftReview,
   BatchActions,
   Composer,
+  WorkHistory,
 } from "@/components/batch-workflow";
 import { useWorkflow } from "@/lib/workflow";
 import { SpeechMessage } from "@/components/speech-output";
@@ -456,6 +457,16 @@ export default function Home() {
                 <Button
                   variant="outline"
                   disabled={workflow.busy}
+                  onClick={() => {
+                    const formField = document.querySelector<HTMLElement>(".detail form input:not([type=hidden]), .detail form select, .detail form textarea");
+                    (formField ?? document.getElementById("command"))?.focus();
+                  }}
+                >
+                  {workflow.speech.language === "hi" ? "बदलाव करें" : "Edit"}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={workflow.busy}
                   onClick={() => workflow.send("nahi", "decision")}
                 >
                   {workflow.review.negative_label
@@ -487,6 +498,20 @@ export default function Home() {
             <p role="status" lang={workflow.speech.language}>
               {workflow.refreshNotice}
             </p>
+          )}
+          {tab === "work" && !selected && !showNew && <WorkHistory workflow={workflow} role={user.role} />}
+          {workflow.history && (
+            <section className="panel" aria-labelledby="agent-history">
+              <h2 id="agent-history">{workflow.speech.language === "hi" ? "खाते से मिले बैच" : "Matching batches"}</h2>
+              {[...new Set(workflow.history.flatMap((report) => report.batch_ids))].map((id) => (
+                <Button type="button" key={id} variant="outline" onClick={() =>
+                  void workflow.runBatchAction({ tool: "timeline", batch_ref: id })
+                }>{id}</Button>
+              ))}
+              {!workflow.history.some((report) => report.batch_count) && (
+                <p>{workflow.speech.language === "hi" ? "कोई बैच नहीं मिला।" : "No matching batches."}</p>
+              )}
+            </section>
           )}
           {showNew && worker && (
             <NewBatch workflow={workflow} onClose={() => setShowNew(false)} />

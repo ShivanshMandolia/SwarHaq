@@ -1,5 +1,12 @@
 # Progress and verification
 
+## Phase 4.1 conversational agent
+
+- Added Live Voice, retained Wispr Flow Desktop, and kept typed forms on the same LangGraph conversation.
+- Added actor-scoped reports for issue, return, acceptance and receipt dates, period comparisons, application guidance, and topic changes. Manual ledger search works without a key.
+- Added semantic spoken approvals, exact readback and session consent, Hindi and English pronunciation, and automatic reply language.
+- See the [verification report](docs/phase-41-acceptance.md) for test coverage and remaining device checks. Phases 5–11 remain Pending.
+
 ## Phase 1 — complete
 Clear project README, Docker web/api/db stack, Alembic foundation migration, idempotent S001/S002 fictional seed, server-side sessions, role-filtered dashboards, consistent money projections, mobile navigation, batch detail, persistent composer preview and capability registry.
 

@@ -1,6 +1,8 @@
 # Commands
 
-Select **Start voice conversation**, opt in to **Automatically send finished dictation** if desired, and choose English or Hindi. Wait for **Your turn**, then dictate `show A104` and finish dictation in Wispr Flow. A trusted single-line paste into the empty voice field sends after a short cancellation window while auto-send is on. Press Escape or edit the command to cancel. Use **Send** for ordinary typing or as a fallback. The optional `bhejo` / `भेजो` marker also works in voice mode.
+Select **Start Live Voice** to use your browser microphone, or **Start Wispr Flow** to dictate with the Desktop app. Choose Automatic, English or Hindi. In Wispr Flow, a trusted single-line paste into the empty voice field sends after a short cancellation window while auto-send is on. Escape or an edit cancels the pending send. Use **Send** for typing or to review dictation, and optionally finish with `bhejo` / `भेजो`.
+
+With Gemini configured, ask about work and payments in your own words, compare periods, request application help, or confirm with a separate unambiguous reply after hearing the current proposal. The commands below also work with the deterministic local parser.
 
 ## Worker commands without a key
 

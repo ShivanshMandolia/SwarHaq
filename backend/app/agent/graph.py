@@ -1,11 +1,14 @@
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from .. import batch_review, batches, domain, evidence, evidence_analysis, settlement
 from ..models import Conversation
+from ..schemas import HistoryFilter
 from ..guidance import GuidanceError, amount, guide, navigation_guidance
 from .parser import explicit_decision, parse, normalize
-from . import client_commands, conversation, evidence_commands, llm, settlement_commands
+from . import client_commands, conversation, date_input, evidence_commands, llm, reply, settlement_commands
 from .intent import Proposal, allowed_tools
 
 
@@ -50,20 +53,35 @@ def load_context(state):
 def interpret(state):
     db, actor, turn = (state["runtime"][k] for k in ("db", "actor", "turn"))
     context, active = state["conversation"], state.get("active")
+    if turn.history_filter:
+        return {"parsed": {}, "intent": "proposal", "proposal": Proposal(tool="history", reports=[turn.history_filter]), "provider_status": "explicit"}
     if turn.batch_control:
         proposal = Proposal.model_validate(turn.batch_control.model_dump())
         if proposal.tool not in allowed_tools(actor.role):
             raise GuidanceError(403, "That action isn't available for your account.", "यह काम आपके खाते से नहीं हो सकता।")
         return {"parsed": {}, "intent": "proposal", "proposal": proposal, "provider_status": "explicit"}
-    decision = explicit_decision(turn.text)
-    if decision:
+    if turn.explicit_decision:
+        decision = explicit_decision(turn.text)
+        if not decision:
+            raise GuidanceError(422, "Choose Confirm, Decline or Cancel.", "पुष्टि, अस्वीकार या रद्द में से चुनें।")
         return {"parsed": {}, "intent": decision, "fields": {}, "provider_status": "explicit"}
 
     config = llm.configuration()
+    saved = conversation.memory(context)
+    bare_decision = explicit_decision(turn.text)
+    pending = saved.get("pending") or {}
+    if (
+        bare_decision == "confirm" and pending.get("tool") == "history" and pending.get("reports")
+        and saved.get("question_key") == "history_date"
+    ):
+        return {"parsed": {}, "intent": "proposal", "proposal": Proposal.model_validate(pending), "provider_status": "explicit"}
+    if bare_decision and turn.reply_language is None and not turn.voice_input:
+        return {"parsed": {}, "intent": bare_decision, "fields": {}, "provider_status": "explicit"}
     if config == "configured":
         proposal, status = llm.interpret(conversation.model_context(db, actor, turn, context, active))
         if proposal:
             proposal = conversation.merge_followup(proposal, context)
+            proposal = check_report_date(proposal, turn.text)
             if (
                 proposal.tool in ("query", "balance", "timeline", "receipt")
                 and not proposal.batch_ref
@@ -84,7 +102,16 @@ def interpret(state):
             intent = {
                 "issue": "issue", "query": "query", "list_work": "query", "navigate": "navigate",
                 "replay": "control", "read_details": "control", "language": "control",
+                "resume": "resume",
             }.get(proposal.tool, "proposal")
+            if proposal.tool == "decision":
+                mixed = re.search(r"\b(but|lekin|magar|maybe|shayad)\b|लेकिन|मगर|शायद", turn.text.casefold())
+                intent = {
+                    "approve": "confirm", "refuse": "deny", "cancel": "cancel",
+                    "pause": "pause", "uncertain": "pause",
+                }.get(proposal.decision, "pause")
+                if intent == "confirm" and mixed:
+                    intent = "pause"
             section = "work" if proposal.tool == "list_work" else proposal.section
             if proposal.question and intent != "issue":
                 intent = "proposal"
@@ -97,7 +124,33 @@ def interpret(state):
             }
     else:
         status = config
+    if bare_decision:
+        return {"parsed": {}, "intent": bare_decision, "fields": {}, "provider_status": status}
+    bare = normalize(turn.text).strip(" .!?।")
+    if bare in ("stop conversation", "stop the conversation", "bas ho gaya", "बस हो गया", "बात बंद करो"):
+        return {"parsed": {}, "intent": "proposal", "proposal": Proposal(tool="end_session"), "provider_status": status}
+    if bare in ("resume", "continue draft", "मसौदा फिर खोलो"):
+        return {"parsed": {}, "intent": "resume", "provider_status": status}
     return {**fallback(state), "provider_status": status}
+
+
+def check_report_date(proposal, text):
+    """A recognized date-only token must never silently produce an all-time report."""
+    if proposal.tool != "history" or any(report.start or report.end or report.period for report in proposal.reports):
+        return proposal
+    match = re.search(r"(?<!\w)(\d{1,2})\s*(?:tareekh|tarikh|तारीख़?)\b", text.translate(date_input.DIGITS).casefold())
+    if not match:
+        return proposal
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    try:
+        candidate = today.replace(day=int(match[1]))
+    except ValueError:
+        candidate = None
+    first = proposal.reports[0] if proposal.reports else HistoryFilter()
+    if first.metric in ("due", "pending"):
+        first = first.model_copy(update={"metric": "all"})
+    reports = [first.model_copy(update={"start": candidate, "end": candidate})] if candidate else []
+    return proposal.model_copy(update={"reports": reports, "question": "history_date"})
 
 
 def fallback(state):
@@ -199,6 +252,29 @@ def readback(state):
     return {"result": {**batches.draft_response(draft), "review": None}}
 
 
+def resume(state):
+    db, actor, turn = (state["runtime"][k] for k in ("db", "actor", "turn"))
+    current = state["conversation"].batch_review
+    if current:
+        return {"result": review_module(current).recover(db, actor, current)}
+    active = state.get("active")
+    if active:
+        if active.status == "paused" and turn.draft_id == active.id and turn.expected_version == active.version:
+            active = batches.update_draft(db, actor, active.id, active.version, {})
+        return {"active": active, **readback({**state, "active": active})}
+    parked = conversation.memory(state["conversation"]).get("parked")
+    if parked and parked.get("question_key") in conversation.CLARIFICATIONS:
+        return {"result": conversation.ask(parked["question_key"], parked["pending"])}
+    return {"result": batch_review.response(guide("There’s no unfinished operation. What would you like to do?", "कोई अधूरा काम नहीं है। आप क्या करना चाहेंगे?"))}
+
+
+def pause(state):
+    return {"result": batch_review.response(guide(
+        "I’ll wait. You can tell me what to change or ask me to review the proposal again.",
+        "मैं रुकती हूँ। बताइए क्या बदलना है, या प्रस्ताव फिर से सुनाने को कहिए।",
+    ))}
+
+
 def wait_confirmation(state):
     if state["intent"] not in ("confirm", "deny", "cancel"):
         return {}
@@ -224,7 +300,7 @@ def wait_confirmation(state):
         clarification_open = draft_match and active.status != "paused" and saved.get("blocked_draft") == [active.id, active.version]
     else:
         clarification_open = bool(saved.get("question"))
-    if turn.auto_submitted or (bare_answer and clarification_open):
+    if (turn.auto_submitted and not turn.voice_input) or (bare_answer and clarification_open and saved.get("question")):
         guidance = saved.get("question")
         if guidance:
             result = batch_review.response(guide(guidance["en"], guidance["hi"]))
@@ -234,6 +310,12 @@ def wait_confirmation(state):
                 "तैयार होने पर विवरण जाँचें और अलग से पुष्टि करें।",
             ))
         return {"intent": "control", "result": result}
+    if bare_answer and clarification_open and (turn.reply_language or turn.voice_input):
+        return {"intent": "resume", **resume(state)}
+    if state["intent"] == "confirm" and turn.voice_input and not turn.heard_review and not turn.explicit_decision:
+        preview = resume(state)
+        preview["result"]["readback_required"] = True
+        return {"intent": "resume", **preview}
     if not (turn.review_id or current_review or draft_match):
         raise GuidanceError(
             409, "There is no matching draft to confirm. Review a draft first.",
@@ -327,7 +409,7 @@ def query(state):
         totals[key] for key in ["payable_paise", "received_paise", "balance_paise"]
     )
     details = {
-        "en": f"Across {len(view['batches'])} batches, the confirmed wages total {amount(payable, 'en')}. Workers have received {amount(received, 'en')}, with {amount(balance, 'en')} left to receive.",
+        "en": f"Across {len(view['batches'])} batches, the confirmed wages total {amount(payable, 'en')}. Workers have received {amount(received, 'en')}, with {amount(balance, 'en')} in outstanding confirmed wages.",
         "hi": f"इन {len(view['batches'])} बैचों में कुल {amount(payable, 'hi')} की मज़दूरी पक्की हो चुकी है। कामगारों को {amount(received, 'hi')} मिल चुके हैं। {amount(balance, 'hi')} मिलने बाकी हैं।",
     }
     guidance = guide(
@@ -420,7 +502,7 @@ def respond(state):
     result["confirmation_required"] = bool(
         result.get("review") or (
             updated_draft.get("status") == "ready"
-            and state["intent"] == "issue" and not result.get("_question")
+            and state["intent"] in ("issue", "resume") and not result.get("_question")
         )
     )
     if active and "draft" not in result:
@@ -433,7 +515,9 @@ def respond(state):
         else "Deterministic fallback" if status in ("disabled", "missing_key")
         else "AI unavailable; supported parser used"
     )
-    conversation.record_turn(state["conversation"], state["runtime"]["turn"], result, active, state["intent"])
+    if result.get("guidance"):
+        result["conversation"] = reply.render(state, result)
+    conversation.record_turn(state["conversation"], state["runtime"]["turn"], result, active, state["intent"], state.get("proposal"))
     return {"result": result}
 
 
@@ -445,6 +529,8 @@ def route(state):
         "cancel": "wait_confirmation",
         "query": "query",
         "navigate": "navigate",
+        "pause": "pause",
+        "resume": "resume",
         "review_batch": "review_batch",
         "settlement": "settlement",
         "evidence": "evidence",
@@ -467,6 +553,8 @@ for name, node in [
     ("execute", execute),
     ("query", query),
     ("navigate", navigate),
+    ("pause", pause),
+    ("resume", resume),
     ("review_batch", review_batch),
     ("settlement", settlement_turn),
     ("evidence", evidence_turn),
@@ -492,6 +580,8 @@ workflow.add_conditional_edges(
 workflow.add_edge("execute", "respond")
 workflow.add_edge("query", "respond")
 workflow.add_edge("navigate", "respond")
+workflow.add_edge("pause", "respond")
+workflow.add_edge("resume", "respond")
 workflow.add_edge("review_batch", "respond")
 workflow.add_edge("settlement", "respond")
 workflow.add_edge("evidence", "respond")

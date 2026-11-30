@@ -99,13 +99,19 @@ Possible discrepancy requires an exact piece and specific condition with both ph
 
 ## Phase 4.1 voice interaction
 
-The composer starts continuous turn-taking after the user selects a language. The default accepts trusted single-line native pastes into an empty voice field after a 1.2-second cancellation window. Typing, Escape, blur, ending the conversation and unmount cancel scheduled submission. Dictation remains available when a draft or review is ready. The user decides when to end the voice conversation and confirms with a separate deliberate action. Private readback is available as a session choice in the language setup. The API rejects an auto-submitted confirmation even if the UI supplies a current review token. Clipboard events identify a native paste, and Wispr Flow Desktop remains the only speech input provider.
+The persistent composer owns mutually exclusive Live Voice and Wispr Flow sessions. `frontend/lib/live-voice.ts` stabilizes browser transcripts and releases the microphone before requests and speech. Wispr Flow uses trusted native pastes and refocuses the textarea after each reply. Both modes share the same conversation and permissions with manual Send and forms.
+
+`POST /voice/turn` accepts `voice_input`, `heard_review`, `reply_language` and `history_filter`. Spoken approval needs an exact draft/version or review ID and successful private playback for the current preview. A topic change requires a fresh readback before spoken approval. The application still supports explicit button confirmation. Actor writes are serialized and use existing idempotency checks.
+
+`agent/history.py` executes up to three typed actor-scoped reports per turn. Report dates reflect issue, recorded return, accepted work or receipt, depending on the metric. `agent/reply.py` plans localized wording around deterministic guidance and returns conversation metadata. `speech-normalize.ts` converts authoritative figures and dates to spoken words. This upgrade uses the existing JSON context and needs no migration.
+
+New return events record the existing photo label associations under the batch lock. The discrepancy check uses that snapshot so later uploads or relabelling cannot become earlier evidence after a clock correction. Older return events still use the stored timestamps. The association snapshot stays internal to the evidence comparison.
 
 The existing graph uses `client_commands.py` for allowlisted client actions. The frontend handles language, replay, one-time private readback, evidence camera and receipt preparation as typed actions. Camera commands request video only. A captured preview is local until the user explicitly saves it through the unchanged evidence API. WhatsApp preparation leaves external opening, recipient choice and sending to the user.
 
 For local diagnostics, start Compose with `VOICE_DIAGNOSTICS=1` (for example `$env:VOICE_DIAGNOSTICS = '1'` in PowerShell before starting Compose). The panel shows the last 60 speech events, with response number, language and state. It stores no transcript or guidance text and is off by default. Check `submitted → started → completed` for each installed voice, or the reported fallback. Test physical dictation with the configured Desktop shortcut and a separate yes/no turn. Browser speech availability depends on the selected voice and device.
 
-For the device check, start a conversation and pick a language and dictate `show S001` with the real Wispr Flow shortcut. Confirm that S001 opens and the field is focused once the reply ends. Repeat with auto-send off and check that the text waits for Send. Test English and Hindi playback in the diagnostics. To verify camera capture, grant permission for the demo site, photograph a fictional swatch, save it privately, and confirm the worker can retrieve it.
+See the [Phase 4.1 verification and device checklist](docs/phase-41-acceptance.md) for microphone permission, real Wispr Flow, audible English and Hindi, camera, and separate worker and contractor sessions.
 
 ## Next developer: Phases 5–6
 

@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from ..piece_labels import PieceFinding
+from ..schemas import HistoryFilter
 
 Tool = Literal[
     "issue", "query", "list_work", "navigate", "share_batch", "acknowledge_batch",
@@ -14,12 +15,12 @@ Tool = Literal[
     "evidence_lookup", "evidence_capture", "evidence_label", "evidence_share",
     "evidence_acknowledge", "discrepancies", "private_review", "camera_open",
     "camera_capture", "camera_close", "photo_save", "language", "replay",
-    "read_details", "cancel_request", "clarify",
+    "read_details", "cancel_request", "clarify", "history", "help", "resume", "decision", "end_session",
 ]
 Question = Literal[
     "intent", "batch", "contractor", "photo", "piece", "reason", "accepted",
     "amount", "reference", "language", "item", "quantity", "rate", "deadline",
-    "issue_date", "condition", "label",
+    "issue_date", "condition", "label", "history_date", "history_metric",
 ]
 Condition = Literal["stain", "tear", "defect", "other"]
 
@@ -66,6 +67,11 @@ class Proposal(BaseModel):
     condition: Condition | None = None
     notes: str | None = Field(default=None, max_length=1000)
     language: Literal["en", "hi"] | None = None
+    detected_language: Literal["en", "hi"] | None = None
+    decision: Literal["approve", "refuse", "pause", "cancel", "uncertain"] | None = None
+    reports: list[HistoryFilter] = Field(default_factory=list, max_length=3)
+    compare: bool = False
+    help_topic: Literal["overview", "evidence", "money", "returns", "receipt", "unavailable"] = "overview"
 
 
 TOOLS_BY_ROLE = {
@@ -81,7 +87,7 @@ TOOLS_BY_ROLE = {
 COMMON_TOOLS = frozenset({
     "query", "list_work", "navigate", "balance", "timeline", "rejection_reason",
     "receipt", "whatsapp_prepare", "evidence_lookup", "discrepancies", "language",
-    "replay", "read_details", "cancel_request", "clarify",
+    "replay", "read_details", "cancel_request", "clarify", "history", "help", "resume", "decision", "end_session",
 })
 
 

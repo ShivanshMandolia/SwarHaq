@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 import pytest
 from .test_phase2 import form, confirm
+from .test_phase41 import turn
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"),
@@ -42,3 +43,21 @@ def test_competing_acknowledgements_one_wins(clients):
         results = list(pool.map(submit, ["acknowledged", "declined"]))
     assert sorted(r.status_code for r in results) == [200, 409]
     assert worker.get("/batches/A104").json()["version"] == 2
+
+
+def test_spoken_confirmation_and_button_can_commit_only_once(clients):
+    worker, _, _, _ = clients
+    draft = turn(worker, "Aslam 25 blouse rate 80 rupees Friday").json()["draft"]
+
+    def speak():
+        return turn(
+            worker, "ji kar dijiye", draft_id=draft["id"], expected_version=draft["version"],
+            voice_input="live", auto_submitted=True, heard_review=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        spoken = pool.submit(speak)
+        clicked = pool.submit(confirm, worker, draft)
+        statuses = [spoken.result().status_code, clicked.result().status_code]
+    assert sorted(statuses) == [200, 409]
+    assert worker.get("/batches/A104").json()["potential_paise"] == 200000

@@ -58,6 +58,10 @@ def parse_command(text):
             if language[1] in names:
                 return {"type": "language", "language": code}
         return {"type": "language_help"}
+    if bare in ("hindi mein samjhao", "hindi mein bolo", "हिंदी में समझाओ", "हिंदी में बोलो"):
+        return {"type": "language", "language": "hi"}
+    if bare in ("english mein samjhao", "english mein bolo", "अंग्रेज़ी में बोलो"):
+        return {"type": "language", "language": "en"}
     for action, phrase in (
         ("camera_open", r"open camera|camera kholo|कैमरा खोलो"),
         ("whatsapp_prepare", r"prepare whatsapp|whatsapp receipt|व्हाट्सऐप रसीद"),

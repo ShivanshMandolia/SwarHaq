@@ -1,0 +1,190 @@
+"""Bounded reports over actor-visible batches and their authoritative events."""
+
+from collections import Counter
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import aliased
+
+from .. import batch_review, domain
+from ..guidance import GuidanceError, amount, guide
+from ..models import Batch, Event, SettlementProposal, User
+
+LOCAL = ZoneInfo("Asia/Kolkata")
+LIMIT = 2000
+EVENT_LIMIT = 20000
+EVENTS = ("return_proposed", "return_confirmed", "demo_outcome", "payment_confirmed", "demo_payment_confirmed")
+TOPICS = {
+    "overview": ("I can help you check work, confirmed wages, payments and photos. Workers can register batches and contractors can acknowledge shared batches.", "मैं काम, पक्की मज़दूरी, भुगतान और फ़ोटो का हिसाब बता सकती हूँ। कामगार बैच दर्ज कर सकते हैं और ठेकेदार साझा बैच की पुष्टि कर सकते हैं।"),
+    "evidence": ("If the fabric arrives damaged, open the batch and take a photo or choose a file. Add the piece number if you know it. The photo stays private until you choose to share it.", "कपड़ा पहले से खराब हो तो बैच खोलकर फ़ोटो लें या फ़ाइल चुनें। पीस का नंबर पता हो तो जोड़ें। जब तक आप साझा नहीं करते, फ़ोटो निजी रहती है।"),
+    "money": ("Open Money to see confirmed wages, money received and the amount still due. Rework and disputed pieces are shown separately. Ask for a batch timeline to see what each figure comes from.", "पक्की मज़दूरी, मिली रकम और बाकी पैसे देखने के लिए पैसों का हिसाब खोलें। दोबारा काम और विवाद की रकम अलग दिखती है। किसी बैच का पूरा हिसाब भी पूछ सकते हैं।"),
+    "returns": ("The contractor proposes the return quantities. The worker checks and confirms them separately. Only confirmed accepted pieces add to payable wages.", "ठेकेदार लौटाए गए पीस का ब्योरा भेजते हैं। कामगार उसे अलग से जाँचकर पुष्टि करते हैं। सिर्फ़ स्वीकृत और पुष्टि किए गए पीस की मज़दूरी जुड़ती है।"),
+    "receipt": ("After the worker confirms receipt, I can prepare a WhatsApp message. You review it, select the recipient and send it in WhatsApp.", "कामगार के पैसे मिलने की पुष्टि करने पर मैं व्हाट्सऐप संदेश तैयार कर सकती हूँ। उसे देखकर पाने वाला चुनें और व्हाट्सऐप में भेजें।"),
+    "unavailable": ("I can help with work records, wages, evidence and private review drafts here. Formal dispute decisions, later rework steps and multi-batch payments are still pending.", "यहाँ काम, मज़दूरी, सबूत और निजी समीक्षा का मसौदा संभाल सकते हैं। विवाद का औपचारिक फैसला, दोबारा काम के आगे के चरण और कई बैचों का एक भुगतान अभी उपलब्ध नहीं हैं।"),
+}
+
+
+def bounds(filters, today):
+    week = today - timedelta(days=today.weekday())
+    month = today.replace(day=1)
+    previous = month - timedelta(days=1)
+    periods = {
+        "today": (today, today), "yesterday": (today - timedelta(days=1), today - timedelta(days=1)),
+        "this_week": (week, today), "last_week": (week - timedelta(days=7), week - timedelta(days=1)),
+        "this_month": (month, today), "last_month": (previous.replace(day=1), previous),
+    }
+    return periods[filters.period] if filters.period else (filters.start, filters.end)
+
+
+def report(db, actor, filters, today):
+    contractor, worker = aliased(User), aliased(User)
+    query = select(Batch, contractor.name, worker.name).join(contractor, Batch.contractor_id == contractor.id).join(worker, Batch.worker_id == worker.id)
+    query = domain.scope_batches(query, actor)
+    for field, value in ((contractor.name, filters.contractor), (worker.name, filters.worker), (Batch.item, filters.item)):
+        if value:
+            query = query.where(field.icontains(value, autoescape=True))
+    if filters.status:
+        field = Batch.visibility if filters.status in ("shared", "private") else Batch.acknowledgement
+        query = query.where(field == filters.status)
+    if filters.metric in ("pending", "rates"):
+        query = query.where(Batch.acknowledgement == ("pending" if filters.metric == "pending" else "acknowledged"))
+    rows = list(db.execute(query.order_by(Batch.created_at.desc(), Batch.id).limit(LIMIT + 1)))
+    if len(rows) > LIMIT:
+        raise too_many()
+    for value, column in ((filters.contractor, 1), (filters.worker, 2)):
+        if value and len({row[column].casefold() for row in rows}) > 1:
+            raise GuidanceError(422, "More than one person matches. What is their full name?", "एक से ज़्यादा नाम मिल रहे हैं। पूरा नाम क्या है?")
+    start, end = bounds(filters, today)
+
+    def includes(day):
+        return day and (not start or day >= start) and (not end or day <= end)
+
+    missing_issue_date = sum(not row[0].issued_date for row in rows)
+    if filters.metric in ("issued", "peak", "rates") and (start or end):
+        rows = [row for row in rows if includes(row[0].issued_date)]
+    event_types = {
+        "returned": ("return_proposed", "demo_outcome"), "accepted": ("return_confirmed", "demo_outcome"),
+        "received": ("payment_confirmed", "demo_payment_confirmed"),
+        "due": ("return_confirmed", "demo_outcome", "payment_confirmed", "demo_payment_confirmed"),
+        "all": EVENTS,
+    }.get(filters.metric, ())
+    by_id = {row[0].id: row[0] for row in rows}
+    events = list(db.scalars(select(Event).where(Event.batch_id.in_(by_id), Event.type.in_(event_types)).limit(EVENT_LIMIT + 1))) if rows and event_types else []
+    if len(events) > EVENT_LIMIT:
+        raise too_many()
+    returns = {event.payload.get("proposal_id") for event in events if event.type == "return_proposed"}
+    current_returns = set(db.scalars(select(SettlementProposal.id).where(
+        SettlementProposal.id.in_(returns), SettlementProposal.status.in_(("pending", "confirmed")),
+    ))) if returns else set()
+    totals = dict.fromkeys(("issued", "returned", "accepted", "payable_paise", "received_paise"), 0)
+    issued_by_day = Counter()
+    matched = set()
+    event_count = 0
+    for batch in by_id.values():
+        if not (start or end) or includes(batch.issued_date):
+            if filters.metric in ("all", "issued", "peak"):
+                totals["issued"] += batch.quantity
+            if batch.issued_date:
+                issued_by_day[batch.issued_date.isoformat()] += batch.quantity
+            if filters.metric in ("all", "issued", "pending", "rates", "peak", "due"):
+                matched.add(batch.id)
+    for event in events:
+        payload = event.payload
+        if event.type == "return_proposed" and payload.get("proposal_id") not in current_returns:
+            continue
+        recorded = event.created_at
+        # PostgreSQL stores aware timestamps. SQLite creates naive UTC times in tests.
+        day = (recorded if recorded.tzinfo else recorded.replace(tzinfo=ZoneInfo("UTC"))).astimezone(LOCAL).date()
+        if (start or end) and not includes(day):
+            continue
+        event_count += 1
+        matched.add(event.batch_id)
+        if event.type in ("return_proposed", "demo_outcome"):
+            totals["returned"] += sum(payload.get(key, 0) for key in domain.OUTCOMES)
+        if event.type in ("return_confirmed", "demo_outcome"):
+            totals["accepted"] += payload["accepted"]
+            totals["payable_paise"] += payload["accepted"] * payload.get("rate_paise", by_id[event.batch_id].rate_paise)
+        if event.type in ("payment_confirmed", "demo_payment_confirmed"):
+            totals["received_paise"] += payload["amount_paise"]
+    peak = max(issued_by_day.values(), default=0)
+    rates = [batch.rate_paise for batch in by_id.values()] if filters.metric == "rates" else []
+    return {
+        "metric": filters.metric, "start": start.isoformat() if start else None, "end": end.isoformat() if end else None, **totals,
+        "due_paise": totals["payable_paise"] - totals["received_paise"] if filters.metric == "due" else None,
+        "batch_count": len(matched), "batch_ids": [key for key in by_id if key in matched][:20],
+        "rates": {"low": min(rates), "high": max(rates)} if rates else None,
+        "peak": {"quantity": peak, "dates": sorted(day for day, count in issued_by_day.items() if count == peak)[:10]} if peak else None,
+        "event_count": event_count,
+        "missing_issue_date": missing_issue_date,
+    }
+
+
+def too_many():
+    return GuidanceError(422, "There are too many records for one answer. Which contractor or garment should I look at?", "एक जवाब में बहुत से रिकॉर्ड आ रहे हैं। किस ठेकेदार या कपड़े का हिसाब देखूँ?")
+
+
+def words(row, lang):
+    hi = lang == "hi"
+    start, end = row["start"], row["end"]
+    if start == end and start:
+        period = f"{start} को " if hi else f"On {start}, "
+    elif start and end:
+        period = f"{start} से {end} तक " if hi else f"From {start} through {end}, "
+    elif start:
+        period = f"{start} से " if hi else f"From {start}, "
+    elif end:
+        period = f"{end} तक " if hi else f"Through {end}, "
+    else:
+        period = ""
+    m = row["metric"]
+    value = lambda key: amount(row[key], lang)
+    if m == "received":
+        sentence = f"{value('received_paise')} मिलने की पुष्टि हुई।" if hi else f"confirmed payments totaled {value('received_paise')}."
+    elif m == "due":
+        sentence = f"अभी पक्की मज़दूरी में से {value('due_paise')} मिलने बाकी हैं।" if hi else f"The current confirmed unpaid wages are {value('due_paise')}."
+    elif m == "issued":
+        sentence = f"{row['issued']} पीस दिए गए।" if hi else f"{row['issued']} pieces were issued."
+    elif m == "returned":
+        sentence = f"{row['returned']} पीस लौटाने के रिकॉर्ड में थे।" if hi else f"return records covered {row['returned']} pieces."
+    elif m == "accepted":
+        sentence = f"{row['accepted']} पीस स्वीकृत हुए और {value('payable_paise')} मज़दूरी पक्की हुई।" if hi else f"{row['accepted']} pieces were confirmed accepted, earning {value('payable_paise')}."
+    elif m == "pending":
+        sentence = f"{row['batch_count']} साझा बैच पुष्टि के इंतज़ार में हैं।" if hi else f"{row['batch_count']} shared batches are waiting for acknowledgement."
+    elif m == "rates":
+        rates = row["rates"]
+        if not rates:
+            sentence = "पुष्टि वाली कोई मिलती-जुलती दर नहीं मिली।" if hi else "I found no matching acknowledged rates."
+        else:
+            low, high = amount(rates["low"], lang), amount(rates["high"], lang)
+            sentence = f"{row['batch_count']} पुष्टि वाले बैच में दर {low} से {high} प्रति पीस थी।" if hi else f"Across {row['batch_count']} acknowledged batches, rates ranged from {low} to {high} per piece."
+    elif m == "peak":
+        peak = row["peak"]
+        if not peak:
+            sentence = "तारीख के साथ दर्ज कोई काम नहीं मिला।" if hi else "I found no work with an issue date in these records."
+        else:
+            days = ", ".join(peak["dates"])
+            sentence = f"सबसे ज़्यादा {peak['quantity']} पीस इन तारीखों में एक दिन में दिए गए: {days}।" if hi else f"The busiest issue days were {days}, at {peak['quantity']} pieces per day."
+    else:
+        sentence = f"{row['issued']} पीस दिए गए, {row['returned']} लौटाने के रिकॉर्ड में थे, {row['accepted']} स्वीकृत हुए। पक्की मज़दूरी {value('payable_paise')} और मिला भुगतान {value('received_paise')} था।" if hi else f"{row['issued']} pieces were issued, {row['returned']} were recorded in returns, and {row['accepted']} were confirmed accepted. Confirmed wages were {value('payable_paise')} and confirmed payments were {value('received_paise')}."
+    if row["missing_issue_date"] and m in ("all", "issued", "peak"):
+        sentence += " कुछ पुराने बैचों में काम मिलने की तारीख दर्ज नहीं है।" if hi else " Some older batches have no recorded issue date."
+    line = period + sentence
+    return line[:1].upper() + line[1:] if not hi else line
+
+
+def answer(db, actor, filters, compare):
+    today = datetime.now(LOCAL).date()
+    rows = [report(db, actor, item, today) for item in filters]
+    details = {lang: " ".join(words(row, lang) for row in rows) for lang in ("en", "hi")}
+    if compare and len(rows) >= 2 and rows[0]["metric"] == rows[1]["metric"]:
+        key = {"received": "received_paise", "accepted": "payable_paise"}.get(rows[0]["metric"])
+        if key:
+            difference = abs(rows[0][key] - rows[1][key])
+            counts = [row["event_count"] for row in rows[:2]]
+            details["en"] += f" The difference is {amount(difference, 'en')}, from {counts[0]} confirmed entries in the first period and {counts[1]} in the second. The ledger records when entries were confirmed."
+            details["hi"] += f" दोनों का अंतर {amount(difference, 'hi')} है। पहली अवधि में {counts[0]} और दूसरी में {counts[1]} प्रविष्टियों की पुष्टि हुई। खाते में उनकी पुष्टि की तारीख दर्ज है।"
+    return batch_review.response(
+        guide("Here’s what I found in the ledger.", "खाते में यह हिसाब मिला।", details=details),
+        history=rows, navigation="work",
+    )

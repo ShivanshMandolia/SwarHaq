@@ -1,4 +1,5 @@
 from base64 import b64encode
+from datetime import datetime, timezone
 from io import BytesIO
 from uuid import uuid4
 
@@ -104,7 +105,7 @@ def test_a104_matching_photos_are_private_and_neutral(clients):
     assert worker.get("/batches/A104").json() == contractor.get("/batches/A104").json()
 
 
-def test_discrepancies_require_matching_condition_label_and_earlier_record(clients):
+def test_discrepancies_require_matching_condition_label_and_earlier_record(clients, monkeypatch):
     worker, contractor, _, _ = clients
     batch = acknowledged(worker, contractor)
     another = acknowledged(worker, contractor, "B205")
@@ -113,6 +114,8 @@ def test_discrepancies_require_matching_condition_label_and_earlier_record(clien
     upload(worker, another, 9)
     unlabelled = upload(worker, batch, None)["evidence"]
     pending, _ = return_with_findings(worker, contractor, "A104", [4, 9])
+    # Simulate a clock correction after the contractor submits the return.
+    monkeypatch.setattr("app.evidence.now", lambda: datetime(2026, 11, 21, tzinfo=timezone.utc))
     upload(worker, pending, 9)
     correction = command(worker, f"label evidence A104 {unlabelled['id']} as 04")
     command(worker, "haan", correction["review"])

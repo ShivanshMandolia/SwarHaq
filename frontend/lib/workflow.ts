@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Batch, type User } from "./api";
 import { batchPanels, sections, type ActionRequest, type BatchPanel, type ClientAction, type Section } from "./client-actions";
-import { connectionIssue, type Guidance } from "./guidance";
+import { connectionIssue, type Guidance, type Language } from "./guidance";
 import { useSpeechGuidance } from "./speech";
 
 const refreshIssue: Guidance = {
@@ -39,6 +39,15 @@ type BatchControl = {
   photo_id?: string;
   piece?: number;
 };
+export type HistoryFilter = {
+  metric: "all" | "issued" | "returned" | "accepted" | "received" | "due" | "pending" | "rates" | "peak";
+  start?: string;
+  end?: string;
+  item?: string;
+  contractor?: string;
+  worker?: string;
+  status?: "private" | "shared" | "pending" | "acknowledged" | "declined";
+};
 export type Result = {
   draft?: Draft | null;
   response_text?: string;
@@ -49,6 +58,18 @@ export type Result = {
   panel?: BatchPanel;
   client_action?: ClientAction;
   evidence?: { id: string };
+  confirmation_required?: boolean;
+  end_voice_session?: boolean;
+  conversation?: {
+    reply: Guidance;
+    speech: Guidance;
+    language: Language;
+    status: string;
+    clarification: string | null;
+    approval_required: boolean;
+    phrasing: string;
+  };
+  history?: { metric: string; batch_ids: string[]; batch_count: number }[];
   review?: {
     id: string;
     guidance: Guidance;
@@ -74,6 +95,9 @@ export function useWorkflow(
     [refreshFailed, setRefreshFailed] = useState(false),
     [aiStatus, setAiStatus] = useState<string>(),
     [busy, setBusy] = useState(false),
+    [voiceEnded, setVoiceEnded] = useState(0),
+    [languagePreference, setLanguagePreference] = useState<Language | "auto">("auto"),
+    [history, setHistory] = useState<Result["history"]>(),
     [clientBusy, setClientBusy] = useState(false),
     [clientAction, setClientAction] = useState<ActionRequest | null>(null),
     [command, setCommand] = useState("");
@@ -83,6 +107,7 @@ export function useWorkflow(
   const navigation = useRef(0);
   const actionSequence = useRef(0);
   const activeClient = useRef(false);
+  const readback = useRef<Guidance | null>(null);
 
   function reset() {
     session.current++;
@@ -97,6 +122,8 @@ export function useWorkflow(
     setClientAction(null);
     setRefreshFailed(false);
     setAiStatus(undefined);
+    setHistory(undefined);
+    readback.current = null;
     retry.current = null;
   }
 
@@ -107,6 +134,8 @@ export function useWorkflow(
       return;
     }
     const key = `swarhaq-thread-${user.id}`;
+    const preference = localStorage.getItem(`swarhaq-reply-language-${user.id}`);
+    setLanguagePreference(preference === "hi" || preference === "en" ? preference : "auto");
     const id = sessionStorage.getItem(key) || crypto.randomUUID();
     sessionStorage.setItem(key, id);
     setThread(id);
@@ -139,6 +168,8 @@ export function useWorkflow(
     if (result.draft !== undefined) setDraft(result.draft);
     if (result.review !== undefined) setReview(result.review);
     if (!announceResponse) return;
+    setHistory(result.history);
+    if (result.end_voice_session) setVoiceEnded((value) => value + 1);
     if (result.navigation && sections.includes(result.navigation)) onNavigate(result.navigation);
     if (result.batch)
       onBatch(result.batch, result.panel && batchPanels.includes(result.panel) ? result.panel : undefined, result.evidence?.id);
@@ -148,7 +179,7 @@ export function useWorkflow(
     switch (action?.type) {
       case "language":
         if (action.language === "en" || action.language === "hi")
-          speech.changeLanguage(action.language);
+          changeLanguagePreference(action.language);
         break;
       case "replay":
       case "read_details": {
@@ -165,7 +196,19 @@ export function useWorkflow(
         setClientAction({ id: ++actionSequence.current, action });
         break;
     }
-    if (result.guidance) announce(result.guidance);
+    if (result.conversation && languagePreference === "auto" && action?.type !== "language" && speech.language !== result.conversation.language)
+      speech.changeLanguage(result.conversation.language, false);
+    const guidance = result.conversation?.speech ?? result.guidance;
+    if (guidance) {
+      readback.current = result.confirmation_required ? guidance : null;
+      announce(guidance, false, result.conversation?.reply);
+    }
+  }
+
+  function changeLanguagePreference(value: Language | "auto") {
+    setLanguagePreference(value);
+    if (user) localStorage.setItem(`swarhaq-reply-language-${user.id}`, value);
+    if (value !== "auto") speech.changeLanguage(value);
   }
 
   function updateClientBusy(value: boolean) {
@@ -235,18 +278,23 @@ export function useWorkflow(
   }
   async function send(
     text = command,
-    submission: "manual" | "auto" | "decision" = "manual",
+    submission: "manual" | "auto" | "decision" | "live" | "wispr" = "manual",
     batchControl?: BatchControl,
+    historyFilter?: HistoryFilter,
   ) {
     if (!text.trim() || !thread || activeRequest.current) return;
+    const heard = speech.heardReview(readback.current);
     speech.prepareForTurn();
     const result = await mutate("/voice/turn", {
       text,
       thread_id: thread,
+      reply_language: languagePreference,
       ...(batchControl ? { batch_control: batchControl } : {}),
+      ...(historyFilter ? { history_filter: historyFilter } : {}),
       ...(selectedBatch ? { selected_batch: selectedBatch } : {}),
       ...(selectedPhoto ? { selected_photo: selectedPhoto } : {}),
-      ...(submission === "auto" ? { auto_submitted: true } : {}),
+      ...(submission === "auto" || submission === "live" || submission === "wispr" ? { auto_submitted: true } : {}),
+      ...(submission === "live" || submission === "wispr" ? { voice_input: submission, heard_review: heard } : {}),
       ...(submission === "decision" ? { explicit_decision: true } : {}),
       ...(review ? { review_id: review.id } : {}),
       ...(draft && !["committed", "cancelled"].includes(draft.status)
@@ -273,6 +321,10 @@ export function useWorkflow(
     draft,
     review,
     speech,
+    history,
+    voiceEnded,
+    languagePreference,
+    changeLanguagePreference,
     refreshNotice: refreshFailed ? refreshIssue.text[speech.language] : null,
     aiStatus,
     busy,
@@ -288,6 +340,7 @@ export function useWorkflow(
     mutate,
     send,
     runBatchAction: (action: BatchControl) => send(action.tool, "manual", action),
+    searchHistory: (filter: HistoryFilter) => send("search work records", "manual", undefined, filter),
     reloadDraft,
   };
 }

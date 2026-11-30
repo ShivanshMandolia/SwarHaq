@@ -5,13 +5,14 @@ from .transactions import digest
 from .guidance import GuidanceError
 
 
-def visible_batches(db, actor):
-    stmt = select(Batch)
+def scope_batches(stmt, actor):
     if actor.role == "worker":
-        stmt = stmt.where(Batch.worker_id == actor.id)
-    else:
-        stmt = stmt.where(Batch.contractor_id == actor.id, Batch.visibility == "shared")
-    return list(db.scalars(stmt.order_by(Batch.created_at.desc(), Batch.id)))
+        return stmt.where(Batch.worker_id == actor.id)
+    return stmt.where(Batch.contractor_id == actor.id, Batch.visibility == "shared")
+
+
+def visible_batches(db, actor):
+    return list(db.scalars(scope_batches(select(Batch), actor).order_by(Batch.created_at.desc(), Batch.id)))
 
 
 def get_batch(db, actor, batch_id, lock=False):

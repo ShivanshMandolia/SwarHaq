@@ -42,7 +42,11 @@ export function SpeechMessage({
   );
 }
 
-export function SpeechControls({ speech }: { speech: SpeechGuidance }) {
+export function SpeechControls({ speech, languagePreference, onLanguage }: {
+  speech: SpeechGuidance;
+  languagePreference: "auto" | "hi" | "en";
+  onLanguage: (language: "auto" | "hi" | "en") => void;
+}) {
   const hi = speech.language === "hi";
   const source = speech.playback?.source === "built-in"
     ? (hi ? "बिल्ट-इन आवाज़" : "Built-in voice")
@@ -81,11 +85,13 @@ export function SpeechControls({ speech }: { speech: SpeechGuidance }) {
         <label htmlFor="speech-language">{hi ? "भाषा" : "Language"}</label>
         <select
           id="speech-language"
-          value={speech.language}
-          onChange={(event) =>
-            speech.changeLanguage(event.target.value === "hi" ? "hi" : "en")
-          }
+          value={languagePreference}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === "auto" || value === "hi" || value === "en") onLanguage(value);
+          }}
         >
+          <option value="auto">{hi ? "अपने आप" : "Automatic"}</option>
           <option value="en" lang="en">
             English
           </option>

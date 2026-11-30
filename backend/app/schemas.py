@@ -1,6 +1,29 @@
 from datetime import date
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+
+
+class HistoryFilter(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    metric: Literal["all", "issued", "returned", "accepted", "received", "due", "pending", "rates", "peak"] = "all"
+    start: date | None = None
+    end: date | None = None
+    period: Literal["today", "yesterday", "this_week", "last_week", "this_month", "last_month"] | None = None
+    contractor: str | None = Field(default=None, min_length=1, max_length=100)
+    worker: str | None = Field(default=None, min_length=1, max_length=100)
+    item: str | None = Field(default=None, min_length=1, max_length=120)
+    status: Literal["private", "shared", "pending", "acknowledged", "declined"] | None = None
+
+    @model_validator(mode="after")
+    def check_dates(self):
+        if self.period and (self.start or self.end):
+            raise ValueError("Choose explicit dates or a relative period")
+        if self.start and self.end and self.start > self.end:
+            raise ValueError("The start date follows the end date")
+        if self.metric in ("due", "pending") and (self.period or self.start or self.end):
+            raise ValueError("Current balances and acknowledgements have no date filter")
+        return self
 
 
 class DraftFields(BaseModel):
@@ -67,3 +90,7 @@ class Turn(RequestId):
     auto_submitted: bool = False
     explicit_decision: bool = False
     batch_control: BatchControl | None = None
+    voice_input: Literal["live", "wispr"] | None = None
+    heard_review: bool = False
+    reply_language: Literal["auto", "en", "hi"] | None = None
+    history_filter: HistoryFilter | None = None

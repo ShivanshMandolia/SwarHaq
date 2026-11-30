@@ -41,6 +41,7 @@ def discrepancies(batch, photos, proposed):
     if not proposed:
         return []
     result = []
+    prior_labels = proposed.payload.get("evidence_at_return")
     for item in proposed.payload.get("findings", []):
         if (
             item["outcome"] not in ("rejected", "disputed")
@@ -53,8 +54,11 @@ def discrepancies(batch, photos, proposed):
             if photo.piece_no == item["piece"]
             and photo.condition == item["condition"]
             and photo.labelled_at
-            and photo.recorded_at < proposed.created_at
-            and photo.labelled_at < proposed.created_at
+            and (
+                prior_labels.get(photo.id) == photo.labelled_at.isoformat()
+                if prior_labels is not None
+                else photo.recorded_at < proposed.created_at and photo.labelled_at < proposed.created_at
+            )
         ]
         if matches:
             result.append(
