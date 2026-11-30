@@ -3,11 +3,12 @@ import re
 from .. import domain, settlement
 from ..batch_review import response
 from ..guidance import GuidanceError, guide
+from .intent import Proposal
 from .parser import normalize
 
 
 COUNTS = {
-    "accepted": r"accepted|accept|sweekar|स्वीकृत",
+    "accepted": r"accepted|accept|approved|sweekar|स्वीकृत",
     "rework": r"rework|dobara|दोबारा",
     "rejected": r"rejected|reject|अस्वीकृत",
     "disputed": r"disputed|dispute|vivad|विवादित",
@@ -84,6 +85,39 @@ def parse_command(text):
             if action == "settlement" and not tail:
                 return None  # Existing aggregate balance query.
             return {"action": action, "tail": tail, "prefix": match[0].lower()}
+    return None
+
+
+def return_review_command(text, pending, question):
+    bare = " ".join(normalize(text).strip(" .!?।").split())
+    if bare == "review":
+        return Proposal(tool="return_review")
+    start = re.fullmatch(
+        r"(?:(?:start|open) (?:the )?return review|review the return|(?:mujhe )?review k(?:ar|r)na hai|(?:mujhe )?wapasi review k(?:ar|r)na hai|वापसी की समीक्षा(?: करनी है)?)"
+        r"(?:\s+(?:for\s+)?(?:batch\s+)?([a-z][a-z0-9-]{1,31}))?", bare,
+    )
+    if start:
+        return Proposal(tool="return_review", batch_ref=start[1].upper() if start[1] else None)
+    if pending.get("tool") != "return_review":
+        return None
+    if question == "batch" and re.fullmatch(r"(?:[a-z](?=[a-z0-9-]*\d)[a-z0-9-]{1,31})", bare):
+        return Proposal(tool="return_review", batch_ref=bare.upper())
+    fields = {"accepted": "accepted", "rework_count": "rework", "rejected_count": "rejected", "disputed_count": "disputed"}
+    number = re.sub(r"\s+(?:pieces?|पीस)$", "", bare)
+    for field, aliases in COUNTS.items():
+        if (match := re.fullmatch(rf"(?:{aliases})\s+(\d{{1,7}})", number)) and int(match[1]) <= 1000000:
+            return Proposal(tool="return_review", **{field: int(match[1])})
+    if question in fields:
+        if number in ("zero", "none", "shunya", "शून्य") or number in ("no", "nahi", "नहीं") and question != "accepted":
+            number = "0"
+        if number in ("one", "two", "three", "four", "five", "ek", "do", "teen", "char", "paanch"):
+            number = str(("one", "two", "three", "four", "five", "ek", "do", "teen", "char", "paanch").index(number) % 5 + 1)
+        if re.fullmatch(r"\d{1,7}", number) and int(number) <= 1000000:
+            return Proposal(tool="return_review", **{fields[question]: int(number)})
+    if question in ("rework_instruction", "reason"):
+        prefix = r"(?:rework instructions?|rework details?|rework|दोबारा काम)" if question == "rework_instruction" else r"(?:reason|karan|कारण)"
+        if match := re.fullmatch(rf"{prefix}\s*[:,-]?\s+(.{{1,500}})", text.strip(), re.I):
+            return Proposal(tool="return_review", **{question: match[1]})
     return None
 
 

@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, money, type Batch, type User } from "@/lib/api";
 import type { Guidance } from "@/lib/guidance";
-import type { Workflow } from "@/lib/workflow";
+import type { ReturnFields, Workflow } from "@/lib/workflow";
 import { Button } from "./ui/button";
 import { conditions } from "./evidence-panel";
 
 const outcomes = ["accepted", "rework", "rejected", "disputed"] as const;
 const labels = { accepted: "Accepted", rework: "Rework", rejected: "Rejected", disputed: "Disputed" };
+const returnLabels = { accepted: "Approved (accepted)", rework: "Needs rework", rejected: "Rejected", disputed: "Disputed" };
+const returnLabelsHi = { accepted: "स्वीकृत पीस", rework: "दोबारा काम वाले पीस", rejected: "अस्वीकृत पीस", disputed: "विवादित पीस" };
 const findingsOutcomes = ["rejected", "disputed", "rework"] as const;
 const eventNames: Record<string, string> = {
   issue_recorded: "Batch issued", issue_shared: "Terms shared",
@@ -25,12 +27,73 @@ const eventNames: Record<string, string> = {
 type Timeline = {
   pending: { kind: "return" | "payment"; payload: Record<string, number | string> } | null;
   events: {
-    type: string; at: string; details?: { en: string; hi: string }; reason?: string;
+    type: string; at: string; details?: { en: string; hi: string }; reason?: string; rework_instruction?: string;
     findings?: { label: string; outcome: string; condition: keyof typeof conditions }[];
   }[];
   guidance: Guidance;
 };
 type Receipt = { text: { en: string; hi: string }; guidance: Guidance };
+
+function ReturnForm({ batch, initial, disabled, hi, submit }: {
+  batch: Batch; initial: ReturnFields; disabled: boolean; hi: boolean; submit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const [counts, setCounts] = useState(() => ({
+    accepted: String(initial.accepted ?? ""), rework: String(initial.rework ?? ""),
+    rejected: String(initial.rejected ?? ""), disputed: String(initial.disputed ?? ""),
+  }));
+  const total = outcomes.reduce((sum, key) => sum + Number(counts[key]), 0);
+  const complete = outcomes.every((key) => counts[key] !== "") && total === batch.quantity;
+  const wording = hi ? returnLabelsHi : returnLabels;
+  return (
+    <form className="settlement-form" onSubmit={submit}>
+      <h4>{hi ? "वापसी की समीक्षा" : "Return review"}</h4>
+      <p>{hi ? `सभी ${batch.quantity} पीस की गिनती भरें। कोई पीस नहीं है तो 0 लिखें।` : `Account for all ${batch.quantity} pieces. Enter 0 for any empty category.`}</p>
+      <div className="detail-grid">
+        {outcomes.map((key) => (
+          <label key={key}>{wording[key]}
+            <input name={key} type="number" min="0" max={batch.quantity} step="1" required value={counts[key]}
+              onChange={(event) => setCounts({ ...counts, [key]: event.target.value })} />
+            <span>{money(Number(counts[key]) * batch.rate_paise)}</span>
+          </label>
+        ))}
+      </div>
+      <p role="status">{hi ? `${total} / ${batch.quantity} पीस दर्ज` : `${total} of ${batch.quantity} pieces entered`}</p>
+      <p>{hi ? "कामगार की पुष्टि के बाद स्वीकृत काम की रकम देय होगी। दोबारा काम की रकम बाद की स्वीकृति पर निर्भर है।" : "Approved work becomes payable after worker confirmation. Rework value is conditional on later acceptance. Rejected and disputed amounts are outside confirmed wages."}</p>
+      {Number(counts.rework) > 0 && (
+        <label>{hi ? "कौन सा काम दोबारा करना है?" : "Rework instructions"}
+          <textarea name="rework_instruction" maxLength={500} required defaultValue={initial.rework_instruction} />
+        </label>
+      )}
+      <label>{hi ? "दोबारा काम, अस्वीकृति या विवाद का कारण" : "Reason for rework, rejection or dispute"}
+        <textarea name="reason" maxLength={500} required={Number(counts.rework) + Number(counts.rejected) + Number(counts.disputed) > 0}
+          defaultValue={initial.reason} />
+      </label>
+      <details>
+        <summary>{hi ? "पीस के लेबल जोड़ें" : "Link return findings to piece labels"}</summary>
+        <p>{hi ? "पीस नंबर अल्पविराम से अलग करें और हालत चुनें।" : "Enter piece numbers separated by commas and choose their recorded condition."}</p>
+        {findingsOutcomes.map((outcome) => {
+          const existing = initial.findings?.filter((item) => item.outcome === outcome) ?? [];
+          const mixed = new Set(existing.map((item) => item.condition)).size > 1;
+          return (
+            <div className="detail-grid" key={outcome}>
+              <label>{wording[outcome]}
+                <input name={`${outcome}_pieces`} placeholder="04, 09" defaultValue={existing.map((item) => item.piece).join(", ")} />
+              </label>
+              <label>{hi ? "हालत" : "Condition"}
+                <select name={`${outcome}_condition`} defaultValue={mixed ? "keep" : existing[0]?.condition ?? ""}>
+                  <option value="">{hi ? "हालत चुनें" : "Choose a condition"}</option>
+                  {mixed && <option value="keep">{hi ? "हर पीस की दर्ज हालत रखें" : "Keep each recorded condition"}</option>}
+                  {Object.entries(conditions).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+                </select>
+              </label>
+            </div>
+          );
+        })}
+      </details>
+      <Button type="submit" disabled={disabled || !complete}>{hi ? "वापसी का प्रस्ताव जाँचें" : "Preview return proposal"}</Button>
+    </form>
+  );
+}
 
 export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
   batch: Batch; user: User; workflow: Workflow; panel: string; onPanel: (panel: string) => void;
@@ -98,12 +161,15 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
     const counts = Object.fromEntries(outcomes.map((key) => [key, Number(form.get(key))]));
     const findings = findingsOutcomes.flatMap((outcome) => {
       const numbers = String(form.get(`${outcome}_pieces`) || "").trim();
-      return numbers ? numbers.split(/[,\s]+/).map((value) => ({
-        piece: /^[0-9]+$/.test(value) ? Number(value) : null,
-        outcome, condition: form.get(`${outcome}_condition`),
-      })) : [];
+      const selectedCondition = form.get(`${outcome}_condition`);
+      return numbers ? numbers.split(/[,\s]+/).map((value) => {
+        const piece = /^[0-9]+$/.test(value) ? Number(value) : null;
+        const existingCondition = currentFields.findings?.find((item) => item.outcome === outcome && item.piece === piece)?.condition;
+        return { piece, outcome, condition: selectedCondition === "keep" ? existingCondition : selectedCondition };
+      }) : [];
     });
-    void prepare("return", { ...counts, reason: form.get("reason"), findings });
+    void prepare("return", { ...counts, reason: String(form.get("reason") ?? ""),
+      rework_instruction: String(form.get("rework_instruction") ?? ""), findings });
   }
 
   function submitPayment(event: FormEvent<HTMLFormElement>) {
@@ -124,6 +190,8 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
   }
 
   const disabled = workflow.busy || !workflow.thread;
+  const editableReview = workflow.review?.batch_id === batch.id ? workflow.review.return_fields : undefined;
+  const currentFields = editableReview ?? (workflow.returnDraft?.batch_id === batch.id ? workflow.returnDraft.fields : {});
   return (
     <div className="settlement">
       <h3>Returns and wages</h3>
@@ -148,43 +216,17 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
               : money(Number(timeline.pending.payload.amount_paise))}
           </p>
           {timeline.pending.payload.reason && <p>{timeline.pending.payload.reason}</p>}
+          {timeline.pending.payload.rework_instruction && <p>{language === "hi" ? "दोबारा काम" : "Rework requested"} · {timeline.pending.payload.rework_instruction}</p>}
           {!contractor && !workflow.review && (
             <Button disabled={disabled} onClick={() => void prepare("review")}>Review proposal</Button>
           )}
         </div>
       )}
-      {contractor && !workflow.review && !batch.is_demo && !batch.settlement_pending && batch.acknowledgement === "acknowledged" && (
+      {contractor && (!workflow.review || editableReview) && !batch.is_demo && !batch.settlement_pending && batch.acknowledgement === "acknowledged" && (
         !batch.return_confirmed ? (
-          <form className="settlement-form" onSubmit={submitReturn}>
-            <h4>Propose return</h4>
-            <div className="detail-grid">
-              {outcomes.map((key) => (
-                <label key={key}>{labels[key]}
-                  <input name={key} type="number" min="0" max={batch.quantity} step="1" required defaultValue={0} />
-                </label>
-              ))}
-            </div>
-            <label>Reason for exceptions<input name="reason" maxLength={500} /></label>
-            <details>
-              <summary>Link return findings to piece labels</summary>
-              <p>Enter piece numbers separated by commas and choose their recorded condition.</p>
-              {findingsOutcomes.map((outcome) => (
-                <div className="detail-grid" key={outcome}>
-                  <label>{labels[outcome]} piece numbers
-                    <input name={`${outcome}_pieces`} placeholder="04, 09" />
-                  </label>
-                  <label>{labels[outcome]} condition
-                    <select name={`${outcome}_condition`} defaultValue="">
-                      <option value="">Choose a condition</option>
-                      {Object.entries(conditions).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-                    </select>
-                  </label>
-                </div>
-              ))}
-            </details>
-            <Button type="submit" disabled={disabled}>Review return</Button>
-          </form>
-        ) : batch.balance_paise > 0 && (
+          <ReturnForm key={JSON.stringify(currentFields)} batch={batch} initial={currentFields}
+            disabled={disabled} hi={language === "hi"} submit={submitReturn} />
+        ) : !workflow.review && batch.balance_paise > 0 && (
           <form className="settlement-form" onSubmit={submitPayment}>
             <h4>Record single-batch payment</h4>
             <label>Amount in rupees<input name="amount" inputMode="decimal" required /></label>
@@ -217,6 +259,7 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
                 <small> {new Date(event.at).toLocaleString()}</small>
                 {event.details && <p lang={language}>{event.details[language]}</p>}
                 {event.reason && <p>{event.reason}</p>}
+                {event.rework_instruction && <p>{language === "hi" ? "दोबारा काम" : "Rework requested"} · {event.rework_instruction}</p>}
                 {event.findings?.map((item) => <p key={item.label}>{item.label} · {item.outcome} · {conditions[item.condition]}</p>)}
               </li>
             ))}

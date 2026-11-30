@@ -6,6 +6,8 @@ from app.agent.intent import Proposal
 
 from .test_agent_boundary import propose_with
 from .test_phase2 import confirm, form
+from .test_phase3 import acknowledged
+from .test_phase4 import upload
 from .test_phase41 import turn
 
 
@@ -116,3 +118,101 @@ def test_spoken_go_ahead_cannot_approve_a_stale_version(clients):
     result = turn(worker, "isko kar do", voice_input="wispr", auto_submitted=True, heard_review=True, **context)
     assert result.status_code == 409
     assert worker.get("/batches/A104").status_code == 404
+
+
+def test_pending_acknowledgement_questions_speak_the_live_count(clients, monkeypatch):
+    worker, contractor, _, _ = clients
+    assert confirm(worker, form(worker, alias="PRIVATE9")).status_code == 200
+    batch = confirm(worker, form(worker, visibility="shared", alias="A104")).json()["batch"]
+    propose_with(monkeypatch, lambda _: (Proposal(tool="navigate", section="pending"), "active"))
+
+    for actor in (worker, contractor):
+        result = turn(actor, "tell any left acknowledgement", reply_language="en", voice_input="wispr").json()
+        assert result["history"][0]["batch_ids"] == ["A104"]
+        assert "1 shared batch is waiting" in result["conversation"]["speech"]["text"]["en"]
+    navigation = turn(contractor, "open acknowledgements")
+    assert navigation.json()["navigation"] == "pending"
+    assert "history" not in navigation.json()
+    assert contractor.post("/batches/A104/acknowledge", json={
+        "expected_version": batch["version"], "snapshot_hash": batch["snapshot_hash"],
+        "decision": "acknowledged", "request_id": "approve-ack-count",
+    }).status_code == 200
+    result = turn(contractor, "any left?", screen="pending", reply_language="hi", voice_input="live").json()
+    assert result["history"][0]["batch_count"] == 0
+    assert "No shared batches are waiting" in result["conversation"]["speech"]["text"]["en"]
+    assert "बाकी नहीं" in result["conversation"]["speech"]["text"]["hi"]
+
+
+def test_screen_misroute_retries_with_read_tools_and_preserves_filters(clients, monkeypatch):
+    worker, contractor, _, _ = clients
+    assert confirm(worker, form(worker, alias="PRIVATE9")).status_code == 200
+    batch = acknowledged(worker, contractor)
+
+    def interpret(context):
+        assert context["current_screen"] == "money"
+        if context.get("read_only"):
+            assert "navigate" not in context["permitted_tools"]
+            assert "edit_settlement" not in context["permitted_tools"]
+            return Proposal(tool="history", reports=[HistoryFilter(metric="batches", batch_ref=batch["id"])]), "active"
+        return Proposal(tool="navigate", section="money"), "active"
+
+    propose_with(monkeypatch, interpret)
+    result = turn(contractor, "How many records are there for A104?", screen="money").json()
+    assert result["history"][0]["batch_ids"] == ["A104"]
+    assert "1 matching batch" in result["guidance"]["details"]["en"]
+
+
+def test_counts_preserve_photo_visibility_and_pending_settlement_scope(clients, monkeypatch, tmp_path):
+    monkeypatch.setenv("EVIDENCE_DIR", str(tmp_path / "photos"))
+    worker, contractor, _, _ = clients
+    batch = acknowledged(worker, contractor)
+    upload(worker, batch, 4)
+    review = turn(contractor, "return A104 accepted 25").json()["review"]
+    turn(contractor, "haan", review_id=review["id"])
+
+    for actor, photos in ((worker, 1), (contractor, 0)):
+        assert turn(actor, "how many photos").json()["history"][0]["count"] == photos
+        assert turn(actor, "how many pending returns").json()["history"][0]["batch_ids"] == ["A104"]
+        assert turn(actor, "how many pending payments").json()["history"][0]["batch_count"] == 0
+    assert turn(contractor, "how many workers").json()["history"][0]["count"] == 1
+    assert "draft" not in turn(worker, "How many pieces did Aslam send on 21 June 2027?").json()
+
+
+def test_explicit_edit_tools_require_exact_draft_and_proposal(clients, monkeypatch):
+    worker, contractor, _, _ = clients
+    acknowledged(worker, contractor)
+    draft = turn(worker, "Aslam 25 blouse rate 80 rupees Friday batch B205").json()["draft"]
+    original = turn(contractor, "return A104 accepted 19 rework 4 disputed 2 reason stains").json()["review"]
+    proposals = {
+        "isko tees kar dijiye": Proposal(tool="edit_draft", quantity=30, detected_language="hi"),
+        "change the reason to tears": Proposal(tool="edit_settlement", reason="tears"),
+    }
+    def interpret(context):
+        if context["transcript"] == "Please change this draft to 31 pieces":
+            if context.get("edit_target") == "edit_draft":
+                assert context["permitted_tools"] == ["edit_draft", "clarify"]
+                return Proposal(tool="edit_draft", quantity=31), "active"
+            return Proposal(tool="decision", decision="approve"), "active"
+        return proposals[context["transcript"]], "active"
+
+    propose_with(monkeypatch, interpret)
+    tokens = {"draft_id": draft["id"], "expected_version": draft["version"]}
+    updated = turn(worker, "isko tees kar dijiye", voice_input="wispr", **tokens).json()
+    assert updated["draft"]["id"] == draft["id"]
+    assert updated["draft"]["fields"]["quantity"] == 30
+    assert updated["draft"]["fields"]["rate_paise"] == 8000
+    assert updated["confirmation_required"]
+    assert turn(worker, "isko tees kar dijiye", **tokens).status_code == 409
+    fixed = turn(worker, "Please change this draft to 31 pieces", draft_id=draft["id"], expected_version=updated["draft"]["version"]).json()
+    assert fixed["draft"]["fields"]["quantity"] == 31 and fixed["confirmation_required"]
+    assert worker.get("/batches/B205").status_code == 404
+
+    changed = turn(contractor, "change the reason to tears", review_id=original["id"]).json()["review"]
+    assert changed["id"] != original["id"]
+    assert "19" in changed["guidance"]["details"]["en"]
+    assert "tears" in changed["guidance"]["details"]["en"]
+    assert turn(contractor, "change the reason to tears", review_id=original["id"]).status_code == 409
+    assert turn(contractor, "haan", review_id=original["id"]).status_code == 409
+    assert worker.get("/batches/A104").json()["settlement_pending"] is None
+    assert turn(contractor, "haan", review_id=changed["id"]).json()["batch"]["settlement_pending"] == "return"
+    assert worker.get("/batches/S001/timeline").status_code == 200

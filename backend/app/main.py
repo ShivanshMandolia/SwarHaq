@@ -125,6 +125,7 @@ from .schemas import (
     UpdateDraft,
     ConfirmDraft,
     VersionRequest,
+    RequestId,
     Acknowledge,
     Turn,
 )
@@ -147,6 +148,16 @@ class EvidencePreparation(VersionRequest):
     thread_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     action: Literal["label", "share", "acknowledge"]
     piece: StrictInt | None = Field(default=None, gt=0)
+
+
+class EvidenceSelection(BaseModel):
+    id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    version: StrictInt = Field(gt=0)
+
+
+class GroupEvidencePreparation(RequestId):
+    thread_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    photos: list[EvidenceSelection] = Field(min_length=2, max_length=20)
 
 
 def conversation(db, actor, thread_id):
@@ -231,6 +242,15 @@ def prepare_evidence(
             piece=data.piece,
             expected_version=data.expected_version,
         ),
+    )
+
+
+@app.post("/batches/{batch_id}/evidence/prepare-share")
+def prepare_evidence_group(batch_id: str, data: GroupEvidencePreparation, actor=Depends(current_user), db: Session = Depends(get_db)):
+    return write_once(
+        db, actor, data.request_id, f"prepare_evidence_group:{batch_id}", data.model_dump(),
+        lambda: evidence.prepare_group(db, actor, conversation(db, actor, data.thread_id), batch_id,
+                                       [photo.model_dump() for photo in data.photos]),
     )
 
 
@@ -480,7 +500,7 @@ def batch_acknowledge(
 def voice_turn(data: Turn, actor=Depends(current_user), db: Session = Depends(get_db)):
     payload = data.model_dump(mode="json")
     # Optional context and submission fields preserve existing replay fingerprints.
-    for key in ("review_id", "selected_batch", "selected_photo", "auto_submitted", "explicit_decision", "batch_control", "voice_input", "heard_review", "reply_language", "history_filter", "tour_control"):
+    for key in ("review_id", "selected_batch", "selected_photo", "recent_photo_ids", "photo_step", "auto_submitted", "explicit_decision", "batch_control", "voice_input", "heard_review", "reply_language", "history_filter", "tour_control"):
         if not payload[key]:
             payload.pop(key)
     return write_once(

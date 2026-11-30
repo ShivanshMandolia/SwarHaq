@@ -69,12 +69,14 @@ export default function Home() {
     caps?.voice_diagnostics === true,
     selected?.id,
     focusPhoto || undefined,
+    tab,
+    panel,
   );
 
   useEffect(() => {
     const action = workflow.clientAction?.action.type;
     if (!workflow.busy && (!selected || panel !== "capture") &&
-        (action === "camera_capture" || action === "camera_close" || action === "photo_save")) {
+        (action === "camera_close" || action === "photo_save")) {
       workflow.speech.announce({ text: {
         en: "Start with open camera and the batch ID. You can also open the evidence form.",
         hi: "पहले कैमरा खोलो और बैच नंबर कहें। आप साक्ष्य फ़ॉर्म भी खोल सकते हैं।",
@@ -441,7 +443,9 @@ export default function Home() {
               aria-labelledby="saved-batch-review"
             >
               <h2 id="saved-batch-review">
-                {workflow.speech.language === "hi"
+                {workflow.review.photos ? (workflow.speech.language === "hi" ? "साझा करने से पहले फ़ोटो जाँचें" : "Review photos to share") :
+                 workflow.review.return_fields ? (workflow.speech.language === "hi" ? "वापसी प्रस्ताव की समीक्षा" : "Review return proposal") :
+                 workflow.speech.language === "hi"
                   ? "बैच की समीक्षा बाकी है"
                   : "Batch review awaiting confirmation"}
               </h2>
@@ -455,16 +459,30 @@ export default function Home() {
               {workflow.review.findings?.map((item) => (
                 <p key={item.label}>{item.label} · {item.outcome} · {conditions[item.condition as keyof typeof conditions]}</p>
               ))}
+              {workflow.review.photos && workflow.review.batch_id && (
+                <div className="detail-grid">
+                  {workflow.review.photos.map((photo) => (
+                    <figure key={photo.id}>
+                      <img className="evidence-image" src={`/api/batches/${workflow.review!.batch_id}/evidence/${photo.id}/photo`}
+                        alt={photo.label ?? "Unlabelled evidence photo"} />
+                      <figcaption>{photo.label || (workflow.speech.language === "hi" ? "बिना लेबल की फ़ोटो" : "Unlabelled photo")} · {conditions[photo.condition]}</figcaption>
+                      {photo.notes && <p>{photo.notes}</p>}
+                    </figure>
+                  ))}
+                </div>
+              )}
               <div className="action-row">
                 <Button
                   disabled={workflow.busy || !workflow.review.guidance.details}
                   onClick={() => workflow.send("haan", "decision")}
                 >
-                  {workflow.speech.language === "hi"
+                  {workflow.review.photos ? (workflow.speech.language === "hi" ? "सभी चुनी हुई फ़ोटो साझा करें" : "Share selected photos") :
+                   workflow.review.return_fields ? (workflow.speech.language === "hi" ? "कामगार को वापसी प्रस्ताव भेजें" : "Send return proposal") :
+                   workflow.speech.language === "hi"
                     ? "हाँ, पुष्टि करें"
                     : "Yes, confirm review"}
                 </Button>
-                <Button
+                {!workflow.review.photos && <Button
                   variant="outline"
                   disabled={workflow.busy}
                   onClick={() => {
@@ -473,7 +491,7 @@ export default function Home() {
                   }}
                 >
                   {workflow.speech.language === "hi" ? "बदलाव करें" : "Edit"}
-                </Button>
+                </Button>}
                 <Button
                   variant="outline"
                   disabled={workflow.busy}

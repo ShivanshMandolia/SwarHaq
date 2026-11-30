@@ -12,6 +12,12 @@ export function stripSpokenSend(text: string) {
   return text.trim().replace(terminal, "").trim();
 }
 
+export function isPromptEcho(transcript: string, prompt: string) {
+  const words = (text: string) => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  const heard = words(transcript).replace(/(?:^| )(?:your turn now|अब आपकी बारी है)$/, "").trim();
+  return heard.split(" ").length >= 4 && ` ${words(prompt)} `.includes(` ${heard} `);
+}
+
 function fromInsertion(text: string, current: string, trusted: boolean, autoSend = false) {
   if (!trusted || !text.trim() || /[\r\n]/.test(text)) return null;
   const value = text.trim();

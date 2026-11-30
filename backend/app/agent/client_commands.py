@@ -19,16 +19,13 @@ CONTROLS = {
         "विवरण सुनाओ",
         "विवरण सुनें",
     ),
-    "camera_capture": (
-        "take photo",
-        "take picture",
-        "capture photo",
-        "photo kheecho",
-        "फ़ोटो खींचो",
-        "फोटो खींचो",
-    ),
     "camera_close": ("close camera", "cancel photo", "camera band karo", "कैमरा बंद करो"),
 }
+CAMERA_SHUTTER = (
+    r"(?:take|capture|click|snap)\s+(?:(?:a|the)\s+)?(?:photo(?:graph)?|picture|image)"
+    r"|(?:photo|tasveer|tasvir)\s+kh(?:ee|i|e)n?ch(?:o|e|he|iye)"
+    r"|(?:फ़ोटो|फोटो|तस्वीर)\s+खींच(?:ो|े|ें|िए|िये)"
+)
 LANGUAGE = {
     "en": ("english", "angrezi", "अंग्रेज़ी", "अंग्रेजी"),
     "hi": ("hindi", "हिंदी", "हिन्दी"),
@@ -65,8 +62,16 @@ def parse_command(text):
         return {"type": "language", "language": "hi"}
     if bare in ("english mein samjhao", "english mein bolo", "अंग्रेज़ी में बोलो"):
         return {"type": "language", "language": "en"}
+    shutter = re.fullmatch(
+        rf"(?:please\s+)?(?:{CAMERA_SHUTTER})"
+        r"(?:\s+(?:batch\s+([a-z][a-z0-9-]{1,31})|([a-z](?=[a-z0-9-]*\d)[a-z0-9-]{1,31})))?"
+        r"(?:\s+(?:please|now|na|ना))?", bare
+    )
+    if shutter:
+        batch = shutter[1] or shutter[2]
+        return {"type": "camera_capture", "batch_id": batch.upper() if batch else None}
     for action, phrase in (
-        ("camera_open", r"open camera|camera kholo|कैमरा खोलो"),
+        ("camera_open", r"open (?:the )?camera|camera kholo|कैमरा खोलो"),
         ("whatsapp_prepare", r"prepare whatsapp|whatsapp receipt|व्हाट्सऐप रसीद"),
     ):
         match = re.fullmatch(
@@ -116,7 +121,7 @@ def handle(db, actor, action):
         )
     if kind in ("camera_open", "camera_capture", "camera_close", "photo_save"):
         evidence.worker_only(actor)
-    if kind in ("camera_open", "whatsapp_prepare"):
+    if kind in ("camera_open", "camera_capture", "whatsapp_prepare"):
         batch_id = action["batch_id"]
         if not batch_id:
             return response(
@@ -126,7 +131,7 @@ def handle(db, actor, action):
                 )
             )
         batch = domain.get_batch(db, actor, batch_id)
-        if kind == "camera_open":
+        if kind in ("camera_open", "camera_capture"):
             return {
                 "batch": domain.batch_view(db, batch),
                 "panel": "capture",

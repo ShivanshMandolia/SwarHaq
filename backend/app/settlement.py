@@ -20,6 +20,7 @@ class ReturnFields(BaseModel):
     rejected: StrictInt = Field(default=0, ge=0, le=1000000)
     disputed: StrictInt = Field(default=0, ge=0, le=1000000)
     reason: str = Field(default="", max_length=500)
+    rework_instruction: str = Field(default="", max_length=500)
     findings: list[PieceFinding] = Field(default_factory=list, max_length=200)
 
 
@@ -131,6 +132,10 @@ def validate(db, batch, action, data):
             )
         if not findings:
             payload.pop("findings")  # Existing Phase 3 reviews keep their exact hash.
+        if not fields.rework_instruction:
+            payload.pop("rework_instruction")
+        elif not fields.rework:
+            raise GuidanceError(422, "Set a rework count before adding rework instructions.", "दोबारा काम की हिदायत से पहले उसकी गिनती दर्ज करें।")
         return {**payload, "rate_paise": batch.rate_paise}
 
     payments = db.scalars(
@@ -158,21 +163,36 @@ def validate(db, batch, action, data):
     return payload
 
 
-def details_for(payload, kind, language):
+def details_for(payload, kind, language, *, include_terms=False):
     if kind == "payment":
         value = amount(payload["amount_paise"], language)
-        return f"The payment amount is {value}." if language == "en" else f"भुगतान की रकम {value} है।"
+        reference = payload.get("reference") if include_terms else None
+        if language == "en":
+            return f"The payment amount is {value}." + (f" Payment reference: {reference}." if reference else "")
+        return f"भुगतान की रकम {value} है।" + (f" भुगतान का संदर्भ: {reference}।" if reference else "")
     value = amount(payload["accepted"] * payload["rate_paise"], language)
+    reason = payload.get("reason") if include_terms else None
+    rework_instruction = payload.get("rework_instruction") if include_terms else None
+    rate = payload["rate_paise"]
+    amount_text = ""
+    if include_terms:
+        rework, rejected, disputed = (amount(payload.get(key, 0) * rate, language) for key in ("rework", "rejected", "disputed"))
+        amount_text = (
+            f" Rework value is {rework} if accepted later. Rejected value is {rejected}. Disputed value is {disputed}."
+            if language == "en" else f" दोबारा काम बाद में स्वीकार हो तो उसकी रकम {rework} होगी। अस्वीकृत काम की रकम {rejected} है। विवादित रकम {disputed} है।"
+        )
     if language == "en":
         return (
             f"{payload['accepted']} pieces were accepted and {payload['rejected']} were rejected. "
             f"{payload['rework']} pieces need rework and {payload['disputed']} are under dispute. "
-            f"The accepted work is worth {value}."
+            f"The accepted work is worth {value}." + amount_text + (f" Recorded reason: {reason}." if reason else "")
+            + (f" Rework requested: {rework_instruction}." if rework_instruction else "")
         )
     return (
         f"{payload['accepted']} पीस स्वीकार किए गए और {payload['rejected']} पीस अस्वीकार हुए। "
         f"{payload['rework']} पीस दोबारा बनाने हैं और {payload['disputed']} पीस पर विवाद है। "
-        f"स्वीकार किए गए काम की रकम {value} है।"
+        f"स्वीकार किए गए काम की रकम {value} है।" + amount_text + (f" दर्ज कारण: {reason}।" if reason else "")
+        + (f" दोबारा काम: {rework_instruction}।" if rework_instruction else "")
     )
 
 
@@ -190,7 +210,7 @@ def preview(db, batch, review):
             else "प्रस्ताव जाँचें। कामगार को भेजने के लिए हाँ, या रद्द करने के लिए नहीं भेजें।"
         ),
         details={
-            lang: details_for(review["payload"], review["kind"], lang)
+            lang: details_for(review["payload"], review["kind"], lang, include_terms=True)
             for lang in ("en", "hi")
         },
     )
@@ -201,7 +221,10 @@ def preview(db, batch, review):
         review={
             "id": review["id"],
             "guidance": guidance,
+            "batch_id": batch.id,
             "negative_label": "Decline proposal" if worker_review else None,
+            **({"return_fields": {key: value for key, value in review["payload"].items() if key != "rate_paise"}}
+               if review["action"] == "return" else {}),
             "findings": [
                 {**item, "label": piece_label(batch.id, item["piece"])}
                 for item in review["payload"].get("findings", [])
@@ -245,6 +268,9 @@ def prepare(
         "snapshot_hash": proposal.snapshot_hash if proposal else digest(payload),
     }
     context.batch_review = review
+    saved = context.voice_context or {}
+    if (saved.get("pending") or {}).get("tool") == "return_review":
+        context.voice_context = {**saved, "pending": None, "question": None, "question_key": None}
     return preview(db, batch, review)
 
 
@@ -397,6 +423,7 @@ def timeline(db, actor, batch_id):
                         for lang in ("en", "hi")
                     },
                     "reason": payload.get("reason"),
+                    "rework_instruction": payload.get("rework_instruction"),
                     "findings": [
                         {**item, "label": piece_label(batch.id, item["piece"])}
                         for item in payload.get("findings", [])

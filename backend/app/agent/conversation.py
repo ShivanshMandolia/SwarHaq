@@ -18,7 +18,7 @@ ISSUE_FIELDS = (
     "material_notes", "visibility",
 )
 SETTLEMENT_FIELDS = {
-    "return": ("accepted", "rework", "rejected", "disputed", "reason", "findings"),
+    "return": ("accepted", "rework", "rejected", "disputed", "reason", "rework_instruction", "findings"),
     "payment": ("amount_paise", "reference"),
 }
 BATCH_ACTIONS = {
@@ -41,13 +41,21 @@ LOCAL_FIELDS = {"public_answer", "answer_section"}
 CLARIFICATIONS = {
     "history_date": ("Do you mean that date this month? You can also tell me the month and year.", "क्या आप इस महीने की उस तारीख की बात कर रहे हैं? महीना और साल भी बता सकते हैं।"),
     "history_metric": ("Would you like to hear about the work from that day, payments received, or both?", "उस तारीख का काम बताऊँ, मिला भुगतान बताऊँ, या दोनों?"),
+    "current_status_date": ("That count reflects the current records. Would you like the current count or a report about what happened on that date?", "यह गिनती मौजूदा रिकॉर्ड की है। अभी की गिनती बताऊँ या उस तारीख के काम का हिसाब?"),
+    "draft_change": ("What would you like to change in the draft?", "मसौदे में क्या बदलना है?"),
+    "proposal_change": ("What should I change in the proposal before you send it?", "प्रस्ताव भेजने से पहले उसमें क्या बदलना है?"),
     "intent": ("What would you like me to help with?", "मैं किस काम में आपकी मदद करूँ?"),
     "batch": ("Which batch do you mean?", "आप किस बैच की बात कर रहे हैं?"),
     "contractor": ("Which contractor gave you the work?", "आपको काम किस ठेकेदार ने दिया?"),
     "photo": ("Which photo do you mean?", "आप किस फ़ोटो की बात कर रहे हैं?"),
+    "photos": ("Which photos should I share? Give the piece numbers or select the photos on screen.", "कौन सी फ़ोटो साझा करूँ? पीस नंबर बताएं या स्क्रीन पर फ़ोटो चुनें।"),
     "piece": ("What is the piece number?", "पीस का नंबर क्या है?"),
     "reason": ("Why were those pieces rejected, disputed or sent for rework?", "इन पीस को लौटाने, विवाद में रखने या दोबारा काम का कारण क्या है?"),
-    "accepted": ("How many pieces were accepted?", "कितने पीस स्वीकृत हुए?"),
+    "accepted": ("How many pieces are approved as accepted work?", "कितने पीस का काम स्वीकृत है?"),
+    "rework_count": ("How many pieces need rework? Say zero if none.", "कितने पीस दोबारा बनाने हैं? कोई नहीं तो शून्य कहें।"),
+    "rejected_count": ("How many pieces are rejected? Say zero if none.", "कितने पीस अस्वीकृत हैं? कोई नहीं तो शून्य कहें।"),
+    "disputed_count": ("How many pieces are disputed? Say zero if none.", "कितने पीस पर विवाद है? कोई नहीं तो शून्य कहें।"),
+    "rework_instruction": ("What needs to be done again on the rework pieces?", "इन पीस पर कौन सा काम दोबारा करना है?"),
     "amount": ("How much was the payment in rupees?", "कितने रुपये का भुगतान हुआ?"),
     "reference": ("What is the payment reference?", "भुगतान का संदर्भ क्या है?"),
     "language": ("Would you like Hindi or English?", "आप हिंदी सुनना चाहेंगे या अंग्रेज़ी?"),
@@ -143,7 +151,8 @@ def model_context(db, actor, turn, context, draft):
         "previous_question": question,
         "recent_turns": saved.get("turns", []),
         "active_draft": active,
-        "pending_proposal": {k: v for k, v in (saved.get("pending") or {}).items() if k not in ("notes", "material_notes", "findings", "reference")},
+        "pending_proposal": {k: v for k, v in (saved.get("pending") or {}).items()
+                             if k not in ("notes", "material_notes", "findings", "reference", "return_version", "rework_instruction", "reason")},
         "ready_for_confirmation": bool(context.batch_review or (draft and draft.status == "ready")),
         "current_review": review,
         "approval_interrupted": bool(saved.get("blocked_review") or saved.get("blocked_draft")),
@@ -161,12 +170,15 @@ def model_context(db, actor, turn, context, draft):
         },
         "selected_batch": selected.id if selected else None,
         "selected_photo": selected_photo,
+        "current_screen": turn.screen,
+        "current_batch_panel": turn.batch_panel if selected else None,
+        "photo_step": turn.photo_step.stage if turn.photo_step and selected and turn.batch_panel == "capture" else None,
         "authorized_recent_batches_newest_first": records,
         "available_contractors": [p.name for p in list_parties(db)] if actor.role == "worker" else [],
     }
 
 
-def merge_followup(proposal, context):
+def merge_followup(proposal, context, review_id):
     pending = memory(context).get("pending") or {}
     if proposal.tool == "explain_previous":
         previous = memory(context).get("previous_read") or {}
@@ -177,15 +189,17 @@ def merge_followup(proposal, context):
                 "detected_language": proposal.detected_language,
                 "public_answer": proposal.public_answer,
             })
-    if pending.get("tool") == proposal.tool and not proposal.new_draft:
+    if pending.get("tool") == proposal.tool and not proposal.new_draft and (
+        proposal.tool != "return_review" or proposal.batch_ref in (None, pending.get("batch_ref"))
+    ):
         return Proposal.model_validate({
-            **pending,
+            **{key: value for key, value in pending.items() if key != "return_version"},
             **proposal.model_dump(exclude_unset=True, exclude_none=True, exclude={"question"}),
             "question": proposal.question,
         })
     review = context.batch_review or {}
     if (
-        proposal.tool in SETTLEMENT_FIELDS and review.get("module") == "settlement"
+        proposal.tool in SETTLEMENT_FIELDS and review.get("module") == "settlement" and review_id == review["id"]
         and review.get("action") == proposal.tool and proposal.batch_ref in (None, review["batch_id"])
     ):
         fields = {key: value for key, value in review["payload"].items() if key in SETTLEMENT_FIELDS[proposal.tool]}
@@ -225,6 +239,44 @@ def issue_fields(db, actor, proposal):
     return fields, question
 
 
+def prepare_return_review(db, actor, context, batch_id, proposal):
+    pending = pending_args(proposal)
+    if not batch_id:
+        return ask("batch", pending)
+    current = context.batch_review or {}
+    if current:
+        if current.get("module") == "settlement" and current.get("action") == "return" and current["batch_id"] == batch_id:
+            return settlement.recover(db, actor, current)
+        raise GuidanceError(409, "Finish or cancel the open review before starting a return review.",
+                            "वापसी की समीक्षा शुरू करने से पहले खुली समीक्षा पूरी करें या रद्द करें।")
+    batch = settlement.eligible(db, actor, batch_id, "return")
+    if settlement.pending(db, batch) or domain.projection(db, batch)["return_confirmed"]:
+        raise GuidanceError(409, "This batch already has a pending or confirmed return. Open Returns and wages to review it.",
+                            "इस बैच की वापसी बाकी या पुष्टि हो चुकी है। वापसी और मज़दूरी खोलें।")
+    previous = memory(context).get("pending") or {}
+    expected = previous.get("return_version", batch.version) if previous.get("batch_ref") == batch.id else batch.version
+    if expected != batch.version:
+        settlement.stale()
+    pending.update(batch_ref=batch.id, return_version=expected)
+    fields = {key: pending[key] for key in SETTLEMENT_FIELDS["return"] if key in pending}
+    count = sum(fields.get(key, 0) for key in domain.OUTCOMES)
+    missing = {
+        "accepted": "accepted", "rework": "rework_count", "rejected": "rejected_count", "disputed": "disputed_count",
+    }
+    question = next((question for key, question in missing.items() if key not in fields), None)
+    if count > batch.quantity or not question and count != batch.quantity:
+        raise GuidanceError(422, f"Use counts that add up to the {batch.quantity} pieces in this batch.",
+                            f"गिनती का जोड़ इस बैच के {batch.quantity} पीस होना चाहिए।")
+    if not question and fields["rework"] and not fields.get("rework_instruction"):
+        question = "rework_instruction"
+    if not question and fields["accepted"] != batch.quantity and not fields.get("reason"):
+        question = "reason"
+    if question:
+        return {**ask(question, pending), "batch": domain.batch_view(db, batch), "panel": "settlement",
+                "return_draft": {"batch_id": batch.id, "fields": fields}}
+    return settlement.prepare(db, actor, context, batch.id, "return", fields, expected_version=expected)
+
+
 def handle(db, actor, context, turn, proposal):
     tool = proposal.tool
     if tool == "end_session":
@@ -236,6 +288,26 @@ def handle(db, actor, context, turn, proposal):
     selected = selected_batch(db, actor, turn, context)
     batch_id = proposal.batch_ref or (selected.id if selected else None)
     pending = pending_args(proposal)
+    if tool == "return_review":
+        return prepare_return_review(db, actor, context, batch_id, proposal)
+    if tool == "edit_settlement":
+        current = context.batch_review or {}
+        action = current.get("action")
+        if current.get("module") != "settlement" or action not in SETTLEMENT_FIELDS:
+            raise GuidanceError(
+                409, "Open an unsent return or payment proposal before editing it.",
+                "सुधार से पहले भेजने के लिए तैयार वापसी या भुगतान का प्रस्ताव खोलें।",
+            )
+        if turn.review_id != current["id"] or proposal.batch_ref not in (None, current["batch_id"]):
+            settlement.stale()
+        patch = {key: pending[key] for key in SETTLEMENT_FIELDS[action] if key in pending}
+        if proposal.question or not patch:
+            return ask(proposal.question or "proposal_change", pending)
+        changes = {key: current["payload"][key] for key in SETTLEMENT_FIELDS[action] if key in current["payload"]}
+        return settlement.prepare(
+            db, actor, context, current["batch_id"], action,
+            {**changes, **patch}, expected_version=current["version"],
+        )
     if proposal.question or tool == "clarify":
         return ask(proposal.question or "intent", pending if tool != "clarify" else None)
     if tool == "history":
@@ -250,10 +322,11 @@ def handle(db, actor, context, turn, proposal):
             return ask("language", pending)
         if tool == "photo_save" and not proposal.condition:
             return ask("condition", pending)
-        if tool in ("camera_open", "whatsapp_prepare") and not batch_id:
+        batch_actions = ("camera_open", "camera_capture", "whatsapp_prepare")
+        if tool in batch_actions and not batch_id:
             return ask("batch", pending)
         action = {"type": tool}
-        if tool in ("camera_open", "whatsapp_prepare"):
+        if tool in batch_actions:
             action["batch_id"] = batch_id
         elif tool == "language":
             action["language"] = proposal.language
@@ -322,7 +395,12 @@ def handle(db, actor, context, turn, proposal):
                 return ask("accepted", pending)
             if any(fields.get(key) for key in ("rejected", "rework", "disputed")) and not fields.get("reason"):
                 return ask("reason", pending)
-        return settlement.prepare(db, actor, context, batch_id, tool, fields)
+        current = context.batch_review or {}
+        expected = current["version"] if (
+            current.get("module") == "settlement" and turn.review_id == current["id"]
+            and current["action"] == tool and current["batch_id"] == batch_id
+        ) else None
+        return settlement.prepare(db, actor, context, batch_id, tool, fields, expected_version=expected)
 
     batch = domain.get_batch(db, actor, batch_id)
     row = domain.batch_view(db, batch)
@@ -345,9 +423,24 @@ def handle(db, actor, context, turn, proposal):
         return evidence_analysis.prepare(db, actor, context, batch_id, proposal.piece)
     if tool == "evidence_capture":
         return batch_review.response(evidence.CAPTURE, batch=row, panel="capture")
+    if tool == "evidence_share_group":
+        evidence.worker_only(actor)
+        private = [item for item in evidence.visible(db, actor, batch) if item.visibility == "private"]
+        if proposal.photo_pieces:
+            matches = [[item for item in private if item.piece_no == piece] for piece in proposal.photo_pieces]
+            selection = [items[0].id for items in matches] if all(len(items) == 1 for items in matches) else []
+        elif turn.selected_batch == batch_id and len(turn.recent_photo_ids) == 2:
+            selection = turn.recent_photo_ids
+        else:
+            selection = [item.id for item in private] if len(private) == 2 else []
+        if len(set(selection)) < 2:
+            return {**ask("photos", pending), "batch": row, "panel": "evidence"}
+        return evidence.prepare_group(db, actor, context, batch_id, [{"id": key} for key in selection], proposal.contractor)
     if tool == "evidence_label" and proposal.new_piece is None and not proposal.unlabelled:
         return ask("label", pending)
-    photo_id = proposal.photo_id or (turn.selected_photo if batch_id == turn.selected_batch else None)
+    photo_id = proposal.photo_id or (
+        turn.selected_photo if tool != "evidence_lookup" and batch_id == turn.selected_batch and proposal.piece is None else None
+    )
     if not photo and photo_id:
         photo = evidence.get(db, actor, batch, photo_id)
     elif not photo and proposal.piece is not None:
@@ -355,28 +448,8 @@ def handle(db, actor, context, turn, proposal):
 
         photo = choose_evidence(db, actor, batch, str(proposal.piece))
     if tool == "evidence_lookup":
-        photos = [photo] if photo else evidence.visible(db, actor, batch)
-        if not photos:
-            guidance = guide("I found no photos available to you for this batch.", "इस बैच में आपको दिखने वाली कोई फ़ोटो नहीं मिली।")
-        else:
-            shared = sum(row.visibility == "shared" for row in photos)
-            acknowledged = sum(row.visibility == "acknowledged" for row in photos)
-            hidden = sum(row.visibility == "private" for row in photos)
-            parts = {
-                "en": f"I found {len(photos)} recorded photos. The contractor acknowledged {acknowledged}. {shared} are shared and waiting for acknowledgement.",
-                "hi": f"{len(photos)} फ़ोटो दर्ज मिलीं। ठेकेदार ने {acknowledged} की पुष्टि की है। {shared} साझा हैं और उनकी पुष्टि बाकी है।",
-            }
-            if hidden:
-                parts["en"] += f" {hidden} are still private."
-                parts["hi"] += f" {hidden} फ़ोटो अभी निजी हैं।"
-            title = ("I checked the photo acknowledgement.", "मैंने फ़ोटो की पुष्टि देखी।") if proposal.evidence_ack_status else (
-                "There’s a photo record for this work.", "इस काम की फ़ोटो दर्ज है।",
-            )
-            guidance = guide(*title, details=parts)
-        return batch_review.response(
-            guidance, batch=row, panel="evidence",
-            **({"evidence": evidence.view(photo)} if photo else {}),
-        )
+        return evidence.lookup(db, batch, [photo] if photo else evidence.visible(db, actor, batch),
+                               photo=photo, acknowledgement=proposal.evidence_ack_status)
     if not photo:
         return ask("photo", pending)
     return evidence.prepare(db, actor, context, batch_id, photo.id, EVIDENCE_ACTIONS[tool], piece=proposal.new_piece)
@@ -441,7 +514,7 @@ def record_turn(context, turn, result, active, intent, proposal=None):
         "turns": [*saved.get("turns", []), {
             "user": (
                 f"[{proposal.tool} request]" if proposal and (
-                    proposal.notes or proposal.material_notes or proposal.reference or proposal.findings
+                    proposal.notes or proposal.material_notes or proposal.reference or proposal.findings or proposal.rework_instruction or proposal.reason
                 ) else turn.text[:500]
             ), "agent": (guidance.get("text") or {}).get("en"),
         }][-HISTORY_LIMIT:],

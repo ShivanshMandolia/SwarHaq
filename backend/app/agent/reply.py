@@ -43,7 +43,7 @@ def language_for(turn, proposal, saved):
     if proposal and proposal.detected_language:
         return proposal.detected_language
     # Keep the preceding language for names, bare answers and tool syntax.
-    if re.search(r"[\u0900-\u097F]", turn.text) or re.search(r"\b(mujhe|mera|kitna|paise|pichle|batao|tareekh|kar dijiye|kapde|daag|sakti|kya)\b", turn.text.casefold()):
+    if re.search(r"[\u0900-\u097F]", turn.text) or re.search(r"\b(mujhe|mera|kitn[aei]|baaki|baki|paise|pichle|batao|tareekh|kar dijiye|kapde|daag|sakti|kya)\b", turn.text.casefold()):
         return "hi"
     return saved.get("language") or "en"
 

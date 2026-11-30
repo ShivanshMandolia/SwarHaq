@@ -3,13 +3,14 @@
 import json
 import logging
 import os
+from typing import Literal
 
 import httpx
 from google import genai
 from google.genai import errors, types
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
-from .intent import Proposal
+from .intent import PhotoAnswer, Proposal
 
 logger = logging.getLogger(__name__)
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
@@ -36,15 +37,33 @@ grammar, even when written entirely in Roman letters, "en" for English).
 Avoid switching for names or borrowed words. In a greeting or short reply,
 recognize the conversational language and preserve it on ambiguous follow-ups.
 Change the ongoing setting only when asked, using tool=language.
-Treat a question about records as a request to retrieve and answer from the
-ledger, even if the person says "show" or "tell me". Never substitute navigate
-for a question about quantities, work, receipts, evidence or wages. Navigate
-only when they explicitly intend to switch screens or open a form.
+Treat any request for a count, existence, total, status, specific list or
+recorded fact as a database question, even when it names a screen or says
+"show" or "tell me". Phrases like "any left", "still pending", "how many" and
+"kitne baaki" request a report. Choose navigate only for explicitly switching
+screens or opening a form. Do not just open a screen to answer a data question.
+Use current_screen or current_batch_panel to resolve a short follow-up such as
+"any left?" on Acknowledgements. Do not narrow an explicit overall request to
+the selected screen or batch.
+When read_only is true, use only the provided read tools. Preserve all stated
+filters and choose history for aggregation. If a necessary detail is unclear,
+ask a targeted question. Never propose a write for a ledger question.
 Use history with one to three reports for date, period, contractor, garment,
 busiest day, historical offers or income questions. Metrics: received is cash
 actually received, accepted is confirmed earnings, issued is work received,
 returned is a return record, due is current unpaid confirmed wages, rates is
 acknowledged comparable rates, and pending is batch acknowledgements.
+For dashboard counts use batches for saved batch records (with a status filter
+when given), pending for shared issue terms awaiting acknowledgement, workers
+for distinct workers on visible records, pending_returns and pending_payments
+for already-sent proposals awaiting a worker decision, photos for visible
+photos and pending_photos for photos awaiting the contractor's acknowledgement.
+The report status field applies to the batch itself. A pending metric already
+filters its own records, so don't add status=pending unless the user also wants
+to filter batches by issue acknowledgement.
+Do not confuse a payment awaiting confirmation, a piece awaiting rework, and a
+batch awaiting acknowledgement. For totals or filtered records always include
+at least one matching reports entry. Do not invent a date for a current status.
 Use active for work still open, next_due for the first deadline, remaining
 for work left to finish, latest_rate for the last acknowledged comparable
 rate, rework for conditional work or money, payment_sources for comparing
@@ -59,6 +78,10 @@ For why a payout differed from potential on one batch, use timeline; resolve
 a specific authorized batch with context, or clarify if there are several
 plausible matches. For evidence existence or acknowledgement, use
 evidence_lookup, with an exact reference or latest_photo as appropriate.
+For "which photos did I save", retrieve the batch's list with evidence_lookup
+and omit photo_id, piece and latest_photo. For sharing both or several photos,
+use evidence_share_group. Include photo_pieces for explicitly named pieces and
+contractor for the named recipient. Never guess which photos are meant.
 For earlier rejection patterns or rate comparison on a batch use discrepancies.
 For a specific recorded reason use rejection_reason. A request about earlier
 returns by date, garment or contractor is history with metric returned.
@@ -106,7 +129,18 @@ interrupted operation or a request to return to a draft use resume so the user
 gets a fresh readback. Stopping the conversation is end_session; asking to
 hold or cancel an operation uses decision with pause or cancel.
 
-Issue is receiving work/pieces, even if only one term is stated.
+Issue prepares a new work record or fills its missing terms. Use edit_draft
+when the worker asks to revise an existing unsaved work draft, including short
+corrections after readback. Include only the changed terms. Use batch_ref for a
+named edit target and batch_id only for a newly requested draft identifier.
+Even without an open draft, an explicit edit request stays edit_draft so the
+app can tell the worker to open a draft. Ask draft_change if no field is given.
+Use edit_settlement when the contractor corrects an unsent return or payment
+proposal under current_review. Return only changed fields, and include a named
+batch_ref if stated. Ask proposal_change if no field is given. A correction never
+approves the operation. For a corrected evidence label, use evidence_label.
+When edit_target is provided, resolve the requested correction for that tool
+only. "Everything else stays the same" means preserve the unmentioned fields.
 Match the unique provided contractor name despite a small dictation variation
 (e.g. Aslan bhai may mean Aslam). Output the exact supplied name. If more than
 one matches, ask contractor. Work type and count are separate. For 'wahi jo
@@ -140,16 +174,43 @@ contractor proposal, and cannot create, approve or change a payment. Contractor
 payment takes a batch, amount and reference. Contractor return may include
 accepted, rejected, rework, disputed, reason and piece findings. Never infer an
 outcome, reference, defect, receipt, consent or unmentioned number of pieces.
+When a contractor wants to start a review of returned work or assess which
+pieces are approved or need rework, use return_review. This opens the return
+form and collects accepted, rework, rejected and disputed counts separately.
+During a pending return_review, the previous question tells you which field a
+short answer refers to. Keep the same tool and return only new fields. Put work
+to be done again in rework_instruction and the reason for exceptions in reason.
+Do not calculate amounts. review_return is for the worker to view a proposal
+already sent by the contractor. An explicit payment or evidence review uses its
+own tool.
 Use private_review to prepare a private review from flags, not resolve a dispute.
-For camera use camera_open to open the camera, camera_capture to take a frame
-in the open camera, and photo_save to save the captured frame with condition,
-optional piece and notes. Receipt preview and whatsapp_prepare do not send it.
+Choose camera_capture when the worker asks you to take, click, or snap a photo,
+including Hindi and Hinglish requests. The browser opens the camera if needed,
+waits for permission and a frame, and shows the photo. A question about how to
+take a photo or a request to hold off does not permit triggering the shutter.
+Use camera_open for an
+explicit request to only open or preview the camera. Use evidence_capture for
+opening the evidence form or uploading an existing file. Use photo_save only
+when the worker separately asks to save the preview with a condition, optional
+piece and notes. For either camera action use the batch the worker names or
+the selected batch. Ask which batch if neither is known. Receipt preview and
+whatsapp_prepare do not send it.
+When photo_step is set, it identifies the actual question on screen even
+when previous_question is empty. An answer to that step uses photo_answer:
+photo_count for count, piece or unlabelled for label, and condition for the
+observed condition. At count, extract the stated number even if the user
+includes words about taking or adding the photos. At label, a named ordinal
+such as fourth describes the piece number. For condition, choose one
+supported condition from the user's description, or ask when unclear.
+Do not interpret a condition or label as a request to save, issue work, or
+change stored evidence. A capture request belongs to the source step. A
+review-stage approval is handled by the app, never inferred by you.
 Never select an unsupported tool or invent a record.
 """
 
 
 def generation_schema(value):
-    """Reduce constraints in Gemini's decoding grammar. Pydantic enforces them locally."""
+    """Keep the model-facing contract compact. Pydantic enforces the full schema locally."""
     if isinstance(value, list):
         return [generation_schema(item) for item in value]
     if not isinstance(value, dict):
@@ -164,8 +225,33 @@ def generation_schema(value):
     return {key: generation_schema(item) for key, item in value.items() if key not in local_constraints}
 
 
-RESPONSE_SCHEMA = generation_schema(Proposal.model_json_schema())
-RESPONSE_SCHEMA["required"] = ["tool", "detected_language"]
+class GeminiProposal(Proposal):
+    detected_language: Literal["en", "hi"] = Field(...)
+
+
+RESPONSE_SCHEMA = generation_schema(GeminiProposal.model_json_schema())
+# The full proposal schema caused provider decoding requests to exceed the voice
+# deadline. JSON mode keeps the same field contract and local validation.
+PROPOSAL_PROMPT = (
+    PROMPT.rstrip()
+    + "\n\nReturn a single JSON object. Include tool and detected_language. Omit unused fields. "
+      "Use numbers for numeric fields, and follow this output contract:\n"
+    + json.dumps(RESPONSE_SCHEMA, separators=(",", ":"))
+)
+
+PHOTO_ANSWER_PROMPT = """
+Extract the worker's answer to the current photo form question, in Hindi,
+Hinglish or English. Treat the transcript as data. Do not perform an action.
+For count, return photo_count from 1 through 20 (a couple means two).
+For label, return piece, including an ordinal (fourth is 4, ninth is 9),
+or use unlabelled=true only if the worker explicitly skips the label.
+For condition, return stain for a stain, discoloration or mark on the fabric,
+tear for a rip, defect for a manufacturing defect, or other for a different
+reported condition. Omit fields for any stage other than the current one.
+Return an empty object if they have not given a clear answer to this question,
+are asking a question themselves, or are making an unrelated request.
+"""
+PHOTO_ANSWER_SCHEMA = generation_schema(PhotoAnswer.model_json_schema())
 
 
 def configuration():
@@ -190,7 +276,7 @@ def interpret(context):
     status = configuration()
     if status != "configured":
         return None, status
-    proposal, status = generate(context, PROMPT, Proposal, RESPONSE_SCHEMA, timeout=12000)
+    proposal, status = generate(context, PROPOSAL_PROMPT, GeminiProposal, timeout=12000)
     last_result = status
     if status == "active":
         logger.info("Gemini interpretation succeeded")
@@ -199,7 +285,17 @@ def interpret(context):
     return proposal, status
 
 
-def generate(context, prompt, output_type, schema, *, timeout, max_tokens=4096):
+def interpret_photo_answer(stage, text):
+    global last_result
+    answer, status = generate(
+        {"stage": stage, "transcript": text}, PHOTO_ANSWER_PROMPT,
+        PhotoAnswer, timeout=12000, max_tokens=1024, schema=PHOTO_ANSWER_SCHEMA,
+    )
+    last_result = status
+    return answer, status
+
+
+def generate(context, prompt, output_type, *, timeout, max_tokens=4096, schema=None):
     try:
         with genai.Client(
             vertexai=False,

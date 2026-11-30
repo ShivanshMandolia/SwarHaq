@@ -2,15 +2,17 @@
 
 from collections import Counter
 from datetime import date, datetime, timedelta
+import re
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
-from .. import batch_review, domain
+from .. import batch_review, domain, evidence
 from ..guidance import HINDI_ITEMS, GuidanceError, amount, guide
-from ..models import Batch, Event, SettlementProposal, User
+from ..models import Batch, Event, Evidence, SettlementProposal, User
 from ..piece_labels import piece_label
+from ..schemas import HistoryFilter
 
 LOCAL = ZoneInfo("Asia/Kolkata")
 LIMIT = 2000
@@ -19,6 +21,49 @@ EVENTS = ("return_proposed", "return_confirmed", "demo_outcome", "payment_confir
 CONFIRMED_RETURNS = ("return_confirmed", "demo_outcome")
 CONFIRMED_RECEIPTS = ("payment_confirmed", "demo_payment_confirmed")
 CURRENT_WORK = {"active", "next_due", "remaining"}
+OPEN_PROPOSALS = {"pending_returns": "return", "pending_payments": "payment"}
+PHOTO_COUNTS = {"photos", "pending_photos"}
+QUESTION_CUE = re.compile(
+    r"\b(?:how many|how much|any|count|left|remaining|tell me|which|what|do i have|kitn[aei]|bata(?:o|iye| do))\b"
+    r"|कितन[ेीा]|बताइए|बताओ|कोई|कौन", re.I,
+)
+SIMPLE_COUNTS = {
+    "pending": r"acknowledg(?:e)?ments?|पुष्टि",
+    "pending_returns": r"pending return(?:s| proposals?)|return proposals? (?:left|pending)|वापसी की पुष्टि",
+    "pending_payments": r"pending payment(?:s| proposals?)|payment proposals? (?:left|pending)|भुगतान की पुष्टि",
+    "pending_photos": r"pending photos?(?: acknowledg(?:e)?ments?)?|photos? (?:awaiting|waiting for) acknowledg(?:e)?ment|फ़ोटो की पुष्टि",
+    "photos": r"(?:recorded )?(?:photos?|फ़ोटो|फोटो)",
+    "active": r"(?:open|active) (?:batches|jobs)|(?:batches|jobs) (?:left|still open)|(?:खुले|चालू) बैच",
+    "batches": r"(?:saved |recorded )?(?:batches|records)|दर्ज बैच",
+    "workers": r"workers?|कामगार",
+}
+COUNT_FILLERS = frozenset(
+    "tell me show check do i have how many are there is any count left remaining pending my the of all still please "
+    "kitne kitni hai hain mere meri bachi baaki baki batao bataye bataiye do कोई कितने कितनी है हैं मेरे मेरी बाकी बताओ बताइए".split()
+)
+PENDING_WORDS = {"pending", "left", "remaining", "baaki", "baki", "bachi", "बाकी"}
+
+
+def is_data_question(text):
+    return bool(QUESTION_CUE.search(text))
+
+
+def local_count(text, screen):
+    bare = " ".join(text.casefold().strip(" .!?।").split())
+    if not is_data_question(bare):
+        return None
+    if screen == "pending" and set(bare.split()) <= COUNT_FILLERS:
+        return HistoryFilter(metric="pending")
+    for metric, subject in SIMPLE_COUNTS.items():
+        filler, matches = re.subn(rf"(?<!\S)(?:{subject})(?!\S)", "", bare)
+        words = set(filler.split())
+        if metric in ("batches", "photos", "workers") and words & PENDING_WORDS:
+            continue
+        if matches == 1 and words <= COUNT_FILLERS:
+            return HistoryFilter(metric=metric)
+    return None
+
+
 TOPICS = {
     "overview": ("I can help you check work, confirmed wages, payments and photos. Workers can register batches and contractors can acknowledge shared batches.", "मैं काम, पक्की मज़दूरी, भुगतान और फ़ोटो का हिसाब बता सकती हूँ। कामगार बैच दर्ज कर सकते हैं और ठेकेदार साझा बैच की पुष्टि कर सकते हैं।"),
     "evidence": ("If the fabric arrives damaged, open the batch and take a photo or choose a file. Add the piece number if you know it. The photo stays private until you choose to share it.", "कपड़ा पहले से खराब हो तो बैच खोलकर फ़ोटो लें या फ़ाइल चुनें। पीस का नंबर पता हो तो जोड़ें। जब तक आप साझा नहीं करते, फ़ोटो निजी रहती है।"),
@@ -42,6 +87,8 @@ def bounds(filters, today):
 
 
 def report(db, actor, filters, today):
+    if filters.metric == "workers" and actor.role != "contractor":
+        raise GuidanceError(403, "The worker roster is available to contractors.", "कामगारों की सूची ठेकेदार खाते में दिखती है।")
     contractor, worker = aliased(User), aliased(User)
     query = select(Batch, contractor.name, worker.name).join(contractor, Batch.contractor_id == contractor.id).join(worker, Batch.worker_id == worker.id)
     query = domain.scope_batches(query, actor)
@@ -60,8 +107,15 @@ def report(db, actor, filters, today):
         field = Batch.visibility if filters.status in ("shared", "private") else Batch.acknowledgement
         query = query.where(field == filters.status)
     metric = filters.metric
-    if metric in ("pending", "rates", "latest_rate"):
-        query = query.where(Batch.acknowledgement == ("pending" if filters.metric == "pending" else "acknowledged"))
+    if metric == "pending":
+        query = query.where(Batch.visibility == "shared", Batch.acknowledgement == "pending")
+    if metric in ("rates", "latest_rate"):
+        query = query.where(Batch.acknowledgement == "acknowledged")
+    if metric in OPEN_PROPOSALS:
+        proposals = select(SettlementProposal.batch_id).where(
+            SettlementProposal.kind == OPEN_PROPOSALS[metric], SettlementProposal.status == "pending",
+        )
+        query = query.where(Batch.id.in_(proposals))
     if metric in CURRENT_WORK:
         query = query.where(Batch.acknowledgement != "declined")
     rows = list(db.execute(query.order_by(Batch.created_at.desc(), Batch.id).limit(LIMIT + 1)))
@@ -109,8 +163,18 @@ def report(db, actor, filters, today):
                 totals["issued"] += batch.quantity
             if batch.issued_date:
                 issued_by_day[batch.issued_date.isoformat()] += batch.quantity
-            if metric in ("all", "issued", "pending", "rates", "latest_rate", "peak", "due"):
+            if metric in ("all", "batches", "issued", "pending", "rates", "latest_rate", "peak", "due", "workers") or metric in OPEN_PROPOSALS:
                 matched.add(batch.id)
+    count = len({batch.worker_id for batch in by_id.values()}) if metric == "workers" else None
+    if metric in PHOTO_COUNTS:
+        count = 0
+        if by_id:
+            photos = evidence.scope_photos(select(Evidence.batch_id, func.count()).where(Evidence.batch_id.in_(by_id)), actor)
+            if metric == "pending_photos":
+                photos = photos.where(Evidence.visibility == "shared")
+            photo_counts = dict(db.execute(photos.group_by(Evidence.batch_id)).all())
+            matched = set(photo_counts)
+            count = sum(photo_counts.values())
     for event in events:
         payload = event.payload
         if event.type == "return_proposed" and payload.get("proposal_id") not in current_returns:
@@ -152,6 +216,7 @@ def report(db, actor, filters, today):
         "metric": filters.metric, "start": start.isoformat() if start else None, "end": end.isoformat() if end else None, **totals,
         "due_paise": totals["payable_paise"] - totals["received_paise"] if filters.metric == "due" else None,
         "batch_count": len(matched), "batch_ids": ([batch.id for batch in work] if metric in CURRENT_WORK else [key for key in by_id if key in matched])[:20],
+        "count": count,
         "rates": {"low": min(rates), "high": max(rates)} if rates else None,
         "peak": {"quantity": peak, "dates": sorted(day for day, count in issued_by_day.items() if count == peak)[:10]} if peak else None,
         "event_count": event_count,
@@ -232,8 +297,26 @@ def words(row, lang):
         sentence = f"{row['returned']} पीस लौटाने के रिकॉर्ड में थे।" if hi else f"return records covered {row['returned']} pieces."
     elif m == "accepted":
         sentence = f"{row['accepted']} पीस स्वीकृत हुए और {value('payable_paise')} मज़दूरी पक्की हुई।" if hi else f"{row['accepted']} pieces were confirmed accepted, earning {value('payable_paise')}."
-    elif m == "pending":
-        sentence = f"{row['batch_count']} साझा बैच पुष्टि के इंतज़ार में हैं।" if hi else f"{row['batch_count']} shared batches are waiting for acknowledgement."
+    elif m in ("pending", "pending_returns", "pending_payments", "pending_photos", "batches", "workers", "photos"):
+        count = row["count"] if row["count"] is not None else row["batch_count"]
+        en, hindi = {
+            "pending": ("shared batch", "साझा बैच की पुष्टि बाकी है"),
+            "pending_returns": ("return proposal", "वापसी प्रस्ताव की पुष्टि बाकी है"),
+            "pending_payments": ("payment proposal", "भुगतान प्रस्ताव की पुष्टि बाकी है"),
+            "pending_photos": ("shared photo", "साझा फ़ोटो की पुष्टि बाकी है"),
+            "batches": ("batch", "बैच मिले"),
+            "workers": ("worker", "कामगार मिले"),
+            "photos": ("photo", "फ़ोटो मिलीं"),
+        }[m]
+        noun = en if count == 1 else en + ("es" if en.endswith("batch") else "s")
+        if m.startswith("pending"):
+            decision = "confirmation" if m in OPEN_PROPOSALS else "acknowledgement"
+            verb = "is" if count == 1 else "are"
+            sentence = (f"{count} {hindi}।" if count else f"किसी {hindi.replace('बाकी है', 'बाकी नहीं है')}।") if hi else (
+                f"{count or 'No'} {noun} {verb} waiting for {decision}."
+            )
+        else:
+            sentence = f"{count} {hindi}।" if hi else f"I found {count or 'no'} matching {noun}."
     elif m == "rates":
         rates = row["rates"]
         if not rates:
@@ -281,7 +364,14 @@ def answer(db, actor, filters, compare, explanation=None):
             # Keep the exact reporting window and any limitations in the readback.
             details = {lang: words(row, lang) for lang in ("en", "hi")}
     money_reports = {"due", "accepted", "received", "payment_sources", "rework"}
-    return batch_review.response(
-        guide("Here’s what I found in the ledger.", "खाते में यह हिसाब मिला।", details=details),
-        history=rows, navigation="money" if actor.role == "worker" and all(row["metric"] in money_reports for row in rows) else "work",
+    public_counts = {"pending", "pending_photos", *OPEN_PROPOSALS}
+    guidance = (
+        guide(details["en"], details["hi"])
+        if all(row["metric"] in public_counts for row in rows)
+        else guide("Here’s what I found in the ledger.", "खाते में यह हिसाब मिला।", details=details)
     )
+    metrics = {row["metric"] for row in rows}
+    navigation = "money" if metrics <= money_reports or metrics <= set(OPEN_PROPOSALS) else "work"
+    if actor.role == "contractor" and metrics in ({"pending"}, {"workers"}):
+        navigation = "pending" if metrics == {"pending"} else "workers"
+    return batch_review.response(guidance, history=rows, navigation=navigation)

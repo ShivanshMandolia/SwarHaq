@@ -1,6 +1,12 @@
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+
+
+CURRENT_METRICS = frozenset({
+    "due", "pending", "active", "next_due", "remaining", "rework", "workers",
+    "pending_returns", "pending_payments", "photos", "pending_photos",
+})
 
 
 class HistoryFilter(BaseModel):
@@ -9,6 +15,7 @@ class HistoryFilter(BaseModel):
     metric: Literal[
         "all", "issued", "returned", "accepted", "received", "due", "pending", "rates", "peak",
         "active", "next_due", "remaining", "latest_rate", "payment_sources", "rework", "rejected",
+        "batches", "workers", "pending_returns", "pending_payments", "photos", "pending_photos",
     ] = "all"
     start: date | None = None
     end: date | None = None
@@ -26,7 +33,7 @@ class HistoryFilter(BaseModel):
             raise ValueError("Choose explicit dates or a relative period")
         if self.start and self.end and self.start > self.end:
             raise ValueError("The start date follows the end date")
-        if self.metric in ("due", "pending", "active", "next_due", "remaining", "rework") and (self.period or self.start or self.end):
+        if self.metric in CURRENT_METRICS and (self.period or self.start or self.end):
             raise ValueError("This current-status metric has no date filter")
         return self
 
@@ -83,6 +90,12 @@ class BatchControl(BaseModel):
     piece: StrictInt | None = Field(default=None, gt=0, le=1000000)
 
 
+class PhotoStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stage: Literal["count", "source", "label", "condition", "review"]
+    token: str = Field(pattern=r"^[a-f0-9-]{36}$")
+
+
 class Turn(RequestId):
     text: str = Field(min_length=1, max_length=2000)
     thread_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
@@ -92,6 +105,10 @@ class Turn(RequestId):
 
     selected_batch: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9-]{1,31}$")
     selected_photo: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
+    recent_photo_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9-]{36}$")]] = Field(default_factory=list, max_length=20)
+    screen: Literal["work", "records", "money", "pending", "workers", "help"] | None = None
+    batch_panel: Literal["settlement", "timeline", "receipt", "evidence", "capture", "discrepancies"] | None = None
+    photo_step: PhotoStep | None = None
     auto_submitted: bool = False
     explicit_decision: bool = False
     batch_control: BatchControl | None = None

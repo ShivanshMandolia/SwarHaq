@@ -48,6 +48,10 @@ mera hisaab dikhao
 
 Queries use authorized backend data. A contractor can query batches explicitly shared with that account. Acknowledgement is a separate action by the assigned contractor.
 
+Ask `How many acknowledgements are left?` or `Kitni acknowledgements baaki hain?` for the live count. `Any left?` also works on the Acknowledgements screen. Other count questions include `How many open batches?`, `How many workers?` in the contractor account, `How many pending payments?`, `How many pending returns?`, and `How many photos?`. Private details stay visible on screen and can be read aloud with consent.
+
+With Gemini configured, say `Change this draft to 30 pieces` or, while reviewing an unsent contractor proposal, `Change the payment amount to 1,500 rupees` or `Change the return reason to torn fabric`. The agent prepares a fresh preview for the same draft or proposal. Review it and approve it in a separate turn. Returns, payments and evidence have their own records on saved batches.
+
 ## Share or respond to saved batches by voice
 
 Dictate with Wispr Flow or type one of these commands and press Send.
@@ -79,10 +83,17 @@ Use Language to select English or Hindi. The input still accepts supported Hingl
 | Return to the prior level | `go back`, `पीछे जाओ` |
 | Open a record or form | `open batch A104`, `open new batch` |
 | Open a camera preview as a worker | `open camera A104` |
-| Capture and privately save after granting permission | `take photo`, then `save photo piece 04 condition stain` |
+| Start adding one or more photos | `capture evidence A104`, then answer how many |
+| Capture and privately save one photo | `take photo`, answer the piece number and condition, then review and say `save photo` |
 | Close the camera and discard its unsaved preview | `close camera` |
 | Prepare sharing after reviewing a receipt | `receipt A104`, then `prepare WhatsApp A104` |
 
 Supported photo conditions are `stain`, `tear`, `defect` and `other`. Omit `piece 04` for an unlabelled photo. Add `notes: ...` for a private handover note. Open the prepared WhatsApp link manually.
+
+You can add 1–20 photos in a guided session. Take a photo or select a file, say the piece number or `skip label`, then give the condition. Review each photo privately. After a successful save, the app asks for the next photo. You can retake the current photo or finish the session early. The direct `save photo piece 04 condition stain` command is also available when you have a preview.
+
+After saving two photos, say `share both photos` or `Ye dono photo Aslam bhai ko dikha do`. Review both photos and confirm once. The assigned contractor can acknowledge each one separately. When there are several possible photos, name the piece numbers with Gemini or select the exact photos in the Evidence panel. Say `Which photos did I save?` for the batch's piece labels and conditions. Use `read details aloud` when it is safe to speak the private details.
+
+As the contractor, say `review karna hai` or `start return review A104`. Give the batch if asked, then the approved, rework, rejected and disputed counts. Say zero for any empty category. Describe the work to redo and explain the reason for exceptions. In no-key mode use `rework instructions …` and `reason …` for those two details. Review the amounts and confirm separately to send the proposal. The worker then reviews and confirms the accepted work.
 
 The full text stays visible when the browser has no matching voice. Real Wispr Flow insertion and device audio can be checked on a configured device without changing the backend.

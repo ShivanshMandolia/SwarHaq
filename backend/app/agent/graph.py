@@ -5,10 +5,10 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from .. import batch_review, batches, domain, evidence, evidence_analysis, settlement
 from ..models import Conversation
-from ..schemas import HistoryFilter
+from ..schemas import CURRENT_METRICS, HistoryFilter
 from ..guidance import GuidanceError, amount, guide, navigation_guidance
 from .parser import explicit_decision, parse, normalize
-from . import assistance, client_commands, conversation, date_input, evidence_commands, llm, reply, settlement_commands
+from . import assistance, client_commands, conversation, date_input, evidence_commands, history, llm, photo_input, reply, settlement_commands
 from .intent import Proposal, allowed_tools
 
 
@@ -17,10 +17,24 @@ REVIEW_MODULES = {
     "evidence": evidence,
     "review_draft": evidence_analysis,
 }
+READ_TOOLS = {"history", "query", "balance", "timeline", "rejection_reason", "evidence_lookup", "discrepancies", "help", "clarify"}
+COUNT_QUESTION = re.compile(r"\s*(?:(?:please|tell me)\s+)*(?:how many\b|how much\b|kitn[aei]\b|कितन[ेीा])", re.I)
+EDIT_WORD = re.compile(r"\b(?:change|edit|correct|revise|replace|update|badal\w*)\b|बदल|सुधार", re.I)
 
 
 def review_module(review):
     return REVIEW_MODULES.get((review or {}).get("module"), batch_review)
+
+
+def named_edit(text, active, review):
+    if not EDIT_WORD.search(text) or re.search(r"\b(?:how (?:do|can|could|should|to)|do not|don't|kaise|mat)\b|कैसे|मत", text, re.I):
+        return None
+    if active and re.search(r"\bdraft\b|मसौद", text, re.I):
+        return "edit_draft"
+    if review.get("module") == "settlement" and review.get("action") in ("return", "payment"):
+        if re.search(r"\b(?:proposal|return|payment)\b|प्रस्ताव|वापसी|भुगतान", text, re.I):
+            return "edit_settlement"
+    return None
 
 
 class State(TypedDict, total=False):
@@ -68,10 +82,40 @@ def interpret(state):
             raise GuidanceError(422, "Choose Confirm, Decline or Cancel.", "पुष्टि, अस्वीकार या रद्द में से चुनें।")
         return {"parsed": {}, "intent": decision, "fields": {}, "provider_status": "explicit"}
 
-    config = llm.configuration()
+    local_evidence = evidence_commands.contextual_command(turn.text)
+    if local_evidence and local_evidence.tool in allowed_tools(actor.role):
+        return {"parsed": {}, "intent": "proposal", "proposal": local_evidence, "provider_status": "explicit"}
     saved = conversation.memory(context)
-    bare_decision = explicit_decision(turn.text)
     pending = saved.get("pending") or {}
+    if actor.role == "contractor":
+        if pending.get("tool") == "return_review" and explicit_decision(turn.text) == "cancel":
+            return {"parsed": {}, "intent": "return_input", "provider_status": "explicit", "result": batch_review.response(guide(
+                "Return review closed. You can start again when ready.", "वापसी की समीक्षा बंद की गई। तैयार हों तब दोबारा शुरू करें।",
+            ), return_draft=None)}
+        return_step = settlement_commands.return_review_command(turn.text, pending, saved.get("question_key"))
+        if return_step:
+            return {"parsed": {}, "intent": "proposal", "proposal": conversation.merge_followup(return_step, context, turn.review_id), "provider_status": "explicit"}
+    photo_step = turn.photo_step
+    local_action = client_commands.parse_command(turn.text)
+    if photo_step:
+        answer = photo_input.parse(turn.text, photo_step.stage)
+        if answer is not None:
+            return {"parsed": {}, "intent": "photo_input", "result": photo_input.action(db, actor, turn, answer), "provider_status": "explicit"}
+        if local_action and local_action["type"] == "photo_save":
+            return {"parsed": local_action, "intent": "client_command", "provider_status": "explicit"}
+    config = llm.configuration()
+    if (
+        config == "configured" and actor.role == "worker" and turn.batch_panel == "capture"
+        and turn.selected_batch and photo_step and photo_step.stage in ("count", "label", "condition")
+        and not local_action
+    ):
+        answer, status = llm.interpret_photo_answer(photo_step.stage, turn.text)
+        values = photo_input.proposal_values(answer, photo_step.stage) if answer else {}
+        if values:
+            return {"parsed": {}, "intent": "photo_input", "result": photo_input.action(db, actor, turn, values), "provider_status": status}
+        if status != "active":
+            config = status
+    bare_decision = explicit_decision(turn.text)
     if (
         bare_decision == "confirm" and pending.get("tool") == "history" and pending.get("reports")
         and saved.get("question_key") == "history_date"
@@ -82,18 +126,55 @@ def interpret(state):
     ready_draft = bool(active and active.status == "ready" and turn.draft_id == active.id)
     if bare_decision and (final_review or ready_draft or turn.reply_language is None and not turn.voice_input):
         return {"parsed": {}, "intent": bare_decision, "fields": {}, "provider_status": "explicit"}
-    details_request = client_commands.parse_command(turn.text)
-    if details_request and details_request["type"] == "read_details":
-        return {"parsed": details_request, "intent": "control", "provider_status": "explicit"}
+    if local_action and local_action["type"] == "read_details":
+        return {"parsed": local_action, "intent": "control", "provider_status": "explicit"}
+    camera_request = None
+    if local_action and local_action["type"] in ("camera_open", "camera_capture"):
+        camera_request = Proposal(tool=local_action["type"], batch_ref=local_action["batch_id"])
+    elif (saved.get("pending") or {}).get("tool") == "camera_capture":
+        match = re.fullmatch(r"(?:batch\s+)?([A-Z][A-Z0-9-]{1,31})", turn.text.strip(" .!?।").upper(), re.I)
+        if match and any(char.isdigit() for char in match[1]):
+            camera_request = Proposal(tool="camera_capture", batch_ref=match[1])
     local_tour = assistance.local_tour(turn.text, bool(saved.get("tour")))
     if local_tour and local_tour.tour_step:
         return {"parsed": {}, "intent": "proposal", "proposal": local_tour, "provider_status": "explicit"}
+    local_report = history.local_count(turn.text, turn.screen)
+    count_question = COUNT_QUESTION.match(turn.text)
     if config == "configured":
-        proposal, status = llm.interpret(conversation.model_context(db, actor, turn, context, active))
+        model_context = conversation.model_context(db, actor, turn, context, active)
+        proposal, status = llm.interpret(model_context)
         if proposal:
+            if proposal.tool == "evidence_share" and len(proposal.photo_pieces) > 1:
+                proposal = proposal.model_copy(update={"tool": "evidence_share_group"})
+            if actor.role == "contractor" and proposal.tool == "return" and (
+                pending.get("tool") == "return_review" or all(getattr(proposal, key) is None for key in domain.OUTCOMES)
+            ):
+                proposal = proposal.model_copy(update={"tool": "return_review"})
+            if proposal.tool == "photo_answer" or photo_step and proposal.tool in ("photo_save", "evidence_capture", "evidence_label", "decision", "issue", "edit_draft"):
+                values = photo_input.proposal_values(proposal, photo_step.stage) if photo_step else {}
+                return {"parsed": {}, "intent": "photo_input", "result": photo_input.action(db, actor, turn, values), "provider_status": status}
+            if camera_request:
+                proposal = camera_request.model_copy(update={"detected_language": proposal.detected_language})
             if local_tour and (proposal.tool != "guide_tour" or proposal.tour_step or proposal.question):
                 proposal = local_tour
-            proposal = conversation.merge_followup(proposal, context)
+            target = named_edit(turn.text, active, context.batch_review or {})
+            if local_report and (proposal.tool != "history" or not proposal.reports or proposal.reports[0].metric != local_report.metric):
+                proposal = Proposal(tool="history", reports=[local_report], detected_language=proposal.detected_language)
+            elif target and target in allowed_tools(actor.role) and proposal.tool != target:
+                repaired, _ = llm.interpret({**model_context, "edit_target": target, "permitted_tools": [target, "clarify"]})
+                proposal = repaired if repaired and repaired.tool in (target, "clarify") else Proposal(
+                    tool="clarify", question="draft_change" if target == "edit_draft" else "proposal_change",
+                    detected_language=proposal.detected_language,
+                )
+            elif proposal.tool not in READ_TOOLS and (
+                count_question or proposal.tool in ("navigate", "list_work") and history.is_data_question(turn.text)
+            ):
+                read_tools = READ_TOOLS & allowed_tools(actor.role)
+                repaired, _ = llm.interpret({**model_context, "read_only": True, "permitted_tools": sorted(read_tools)})
+                proposal = repaired if repaired and repaired.tool in read_tools else Proposal(
+                    tool="clarify", question="intent", detected_language=proposal.detected_language,
+                )
+            proposal = conversation.merge_followup(proposal, context, turn.review_id)
             proposal = check_report_date(proposal, turn.text)
             if (
                 proposal.tool in ("query", "balance", "timeline", "receipt")
@@ -113,7 +194,7 @@ def interpret(state):
                     )),
                 }
             intent = {
-                "issue": "issue", "query": "query", "list_work": "query", "navigate": "navigate",
+                "issue": "issue", "edit_draft": "issue", "query": "query", "list_work": "query", "navigate": "navigate",
                 "replay": "control", "read_details": "control", "language": "control",
                 "resume": "resume",
             }.get(proposal.tool, "proposal")
@@ -133,7 +214,7 @@ def interpret(state):
                 "intent": intent,
                 "proposal": proposal,
                 "provider_status": status,
-                "new_draft": proposal.new_draft,
+                "new_draft": proposal.tool == "issue" and proposal.new_draft,
             }
     else:
         status = config
@@ -141,12 +222,20 @@ def interpret(state):
         return {"parsed": {}, "intent": bare_decision, "fields": {}, "provider_status": status}
     if local_tour:
         return {"parsed": {}, "intent": "proposal", "proposal": local_tour, "provider_status": status}
+    if camera_request:
+        return {"parsed": {}, "intent": "proposal", "proposal": camera_request, "provider_status": status}
+    if local_report:
+        return {"parsed": {}, "intent": "proposal", "proposal": Proposal(tool="history", reports=[local_report]), "provider_status": status}
     bare = normalize(turn.text).strip(" .!?।")
     if bare in ("stop conversation", "stop the conversation", "bas ho gaya", "बस हो गया", "बात बंद करो"):
         return {"parsed": {}, "intent": "proposal", "proposal": Proposal(tool="end_session"), "provider_status": status}
     if bare in ("resume", "continue draft", "मसौदा फिर खोलो"):
         return {"parsed": {}, "intent": "resume", "provider_status": status}
     parsed = fallback(state)
+    if photo_step and parsed["intent"] in ("unknown", "invalid", "issue"):
+        return {"parsed": {}, "intent": "photo_input", "result": photo_input.action(db, actor, turn, {}), "provider_status": status}
+    if count_question and parsed["intent"] in ("issue", "unknown"):
+        return {"intent": "proposal", "parsed": {}, "proposal": Proposal(tool="clarify", question="intent"), "provider_status": status}
     if config == "configured" and parsed["intent"] == "issue":
         fields = parsed["fields"]
         bound_draft = bool(active and turn.draft_id == active.id and turn.expected_version == active.version)
@@ -169,8 +258,8 @@ def check_report_date(proposal, text):
     except ValueError:
         candidate = None
     first = proposal.reports[0] if proposal.reports else HistoryFilter()
-    if first.metric in ("due", "pending", "active", "next_due", "remaining", "rework"):
-        first = first.model_copy(update={"metric": "all"})
+    if first.metric in CURRENT_METRICS:
+        return proposal.model_copy(update={"question": "current_status_date"})
     reports = [first.model_copy(update={"start": candidate, "end": candidate})] if candidate else []
     return proposal.model_copy(update={"reports": reports, "question": "history_date"})
 
@@ -209,6 +298,14 @@ def resolve_references(state):
     proposal = state.get("proposal")
     if proposal:
         fields, question = conversation.issue_fields(db, actor, proposal)
+        if proposal.tool == "edit_draft":
+            active = state.get("active")
+            if not active or proposal.batch_ref not in (None, active.fields.get("batch_id")):
+                raise GuidanceError(409, "Open the unsaved draft you want to edit. Saved issue terms are fixed.", "वह मसौदा खोलें जिसे अभी सहेजा नहीं गया है। दर्ज बैच की शर्तें तय हैं।")
+            if turn.draft_id != active.id or turn.expected_version != active.version:
+                raise GuidanceError(409, "Reload the current draft before changing it.", "बदलाव करने से पहले मौजूदा मसौदा फिर खोलें।")
+            if not fields and not question:
+                question = "draft_change"
         return {"fields": fields, "question": question}
     if state["intent"] == "unknown" and not state.get("active"):
         # A name in a question is not a request to create a draft.

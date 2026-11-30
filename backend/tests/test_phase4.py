@@ -7,6 +7,7 @@ import pytest
 from PIL import Image, PngImagePlugin
 
 from .test_phase3 import acknowledged, command, prepare
+from .test_phase41 import turn
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +44,49 @@ def upload(
 
 def evidence(client, alias="A104"):
     return client.get(f"/batches/{alias}/evidence").json()
+
+
+def test_group_sharing_confirms_exact_photos_once_and_leaves_separate_acknowledgements(clients):
+    worker, contractor, _, _ = clients
+    batch = acknowledged(worker, contractor)
+    four = upload(worker, batch, 4, "stain")["evidence"]
+    nine = upload(worker, batch, 9, "tear")["evidence"]
+    upload(worker, batch, 12, "defect")
+    context = {"selected_batch": "A104", "recent_photo_ids": [four["id"], nine["id"]]}
+    phrase = "Ye dono photo Aslam bhai ko bhi dikha do."
+    assert turn(worker, phrase, selected_batch="A104").json()["conversation"]["clarification"] == "photos"
+    assert turn(worker, "Ye dono photo Ravi ko dikha do", **context).status_code == 422
+    listing = turn(worker, "Which photos did I save?", selected_batch="A104", selected_photo=four["id"]).json()
+    assert "Piece 04, stain" in listing["conversation"]["speech"]["details"]["en"]
+    assert "Piece 09, tear" in listing["conversation"]["speech"]["details"]["en"]
+
+    staged = turn(worker, phrase, **context).json()["review"]
+    assert [photo["label"] for photo in staged["photos"]] == ["A104/04", "A104/09"]
+    assert evidence(contractor)["evidence"] == []
+    selection = {"thread_id": "group-button", "request_id": str(uuid4()),
+                 "photos": [{"id": four["id"], "version": 1}, {"id": nine["id"], "version": 1}]}
+    assert contractor.post("/batches/A104/evidence/prepare-share", json=selection).status_code == 403
+    assert worker.post("/batches/A104/evidence/prepare-share", json=selection).status_code == 200
+    moved = command(worker, "label evidence A104 09 as 08", thread="version-test")["review"]
+    command(worker, "haan", moved, thread="version-test")
+    assert worker.post("/batches/A104/evidence/prepare-share", json={**selection, "request_id": str(uuid4())}).status_code == 409
+    assert turn(worker, "haan", review_id=staged["id"]).status_code == 409
+    assert evidence(contractor)["evidence"] == []
+
+    staged = turn(worker, phrase, **context).json()["review"]
+    spoken = turn(worker, "haan", review_id=staged["id"], voice_input="wispr").json()
+    assert spoken["readback_required"] and evidence(contractor)["evidence"] == []
+    confirmation = {"review_id": staged["id"], "voice_input": "wispr", "heard_review": True, "request_id": str(uuid4())}
+    response = turn(worker, "haan", **confirmation)
+    assert response.status_code == 200 and "Shared 2 photos" in response.json()["response_text"]
+    assert turn(worker, "haan", **confirmation).json() == response.json()
+    assert {photo["label"]: photo["visibility"] for photo in evidence(contractor)["evidence"]} == {"A104/04": "shared", "A104/08": "shared"}
+    acknowledgement = command(contractor, "acknowledge evidence A104/04")["review"]
+    command(contractor, "haan", acknowledgement)
+    assert {photo["label"]: photo["visibility"] for photo in evidence(contractor)["evidence"]} == {"A104/04": "acknowledged", "A104/08": "shared"}
+    acknowledgement = command(contractor, "acknowledge evidence A104/08")["review"]
+    command(contractor, "haan", acknowledgement)
+    assert all(photo["visibility"] == "acknowledged" for photo in evidence(contractor)["evidence"])
 
 
 def return_with_findings(worker, contractor, alias, pieces):

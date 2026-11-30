@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stripSpokenSend, wisprFlowDesktop } from "../lib/voice-input.ts";
+import { isPromptEcho, stripSpokenSend, wisprFlowDesktop } from "../lib/voice-input.ts";
 import { createSpeechPlayer } from "../lib/speech-engine.ts";
+
+test("photo prompts can exclude microphone echo without consuming short answers", () => {
+  assert.equal(isPromptEcho("Choose stain, tear, defect or other. Your turn now.", "What do you see? Choose stain, tear, defect or other."), true);
+  assert.equal(isPromptEcho("दाग फटा खराबी या अन्य में से चुनें। अब आपकी बारी है।", "क्या दिख रहा है? दाग, फटा, खराबी या अन्य में से चुनें।"), true);
+  assert.equal(isPromptEcho("stain", "What do you see? Choose stain, tear, defect or other."), false);
+  assert.equal(isPromptEcho("stain near the hem", "What do you see? Choose stain, tear, defect or other."), false);
+});
 
 test("a trusted insertion with an explicit terminal marker offers one turn", () => {
   const { fromInsertion } = wisprFlowDesktop;

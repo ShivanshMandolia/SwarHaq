@@ -16,7 +16,7 @@ from sqlalchemy import select
 from . import domain
 from .batch_review import response
 from .guidance import GuidanceError, guide
-from .models import Event, Evidence, now, uid
+from .models import Event, Evidence, User, now, uid
 from .piece_labels import CONDITIONS, Condition, piece_label
 from .schemas import VersionRequest
 from .transactions import digest, write_once
@@ -25,12 +25,8 @@ MAX_PHOTO = 5 * 1024 * 1024
 MAX_UPLOAD = 4 * ((MAX_PHOTO + 2) // 3) + 4096
 
 CAPTURE = guide(
-    "Choose Camera or Upload a photo. Enter the condition and, if you know it, the piece number. Review the photo, then save it privately.",
-    "कैमरा चुनें या फ़ोटो अपलोड करें। हालत और पता हो तो पीस नंबर भरें। तस्वीर जाँचकर निजी रूप से सहेजें।",
-)
-LOOKUP = guide(
-    "Evidence is open. Choose a photo to review its label and recorded time.",
-    "साक्ष्य खुल गए हैं। लेबल और दर्ज होने का समय देखने के लिए फ़ोटो चुनें।",
+    "How many photos would you like to add? Say or enter a number from 1 to 20.",
+    "आप कितनी फ़ोटो जोड़ना चाहेंगे? एक से बीस तक कोई संख्या बोलें या भरें।",
 )
 STALE = guide(
     "This evidence changed. Refresh and review its current version.",
@@ -133,10 +129,14 @@ def view(row):
     }
 
 
-def visible(db, actor, batch):
-    statement = select(Evidence).where(Evidence.batch_id == batch.id)
+def scope_photos(statement, actor):
     if actor.role != "worker":
         statement = statement.where(Evidence.visibility.in_(("shared", "acknowledged")))
+    return statement
+
+
+def visible(db, actor, batch):
+    statement = scope_photos(select(Evidence).where(Evidence.batch_id == batch.id), actor)
     return list(db.scalars(statement.order_by(Evidence.recorded_at, Evidence.id)))
 
 
@@ -144,8 +144,7 @@ def get(db, actor, batch, evidence_id, *, lock=False):
     statement = select(Evidence).where(
         Evidence.id == evidence_id, Evidence.batch_id == batch.id
     )
-    if actor.role != "worker":
-        statement = statement.where(Evidence.visibility.in_(("shared", "acknowledged")))
+    statement = scope_photos(statement, actor)
     if lock:
         statement = statement.with_for_update().execution_options(populate_existing=True)
     row = db.scalar(statement)
@@ -268,6 +267,92 @@ def snapshot(row):
     return digest({**view(row), "photo_sha256": row.photo_sha256})
 
 
+def photo_descriptions(rows, language, limit=20):
+    hindi = language == "hi"
+    lines = []
+    for row in rows[:limit]:
+        label = f"{'पीस' if hindi else 'Piece'} {row.piece_no:02d}" if row.piece_no is not None else None
+        condition = CONDITIONS[row.condition][int(hindi)]
+        if not hindi:
+            condition = condition.lower()
+        lines.append(f"{label or ('बिना लेबल की फ़ोटो' if hindi else 'Unlabelled photo')}, {condition}")
+    if len(rows) > limit:
+        lines.append("बाकी फ़ोटो सूची में हैं" if hindi else "The remaining photos are listed on screen")
+    return ("। " if hindi else ". ").join(lines) + ("।" if hindi else ".")
+
+
+def lookup(db, batch, rows, *, photo=None, acknowledgement=False):
+    if not rows:
+        guidance = guide("I found no visible photos for this batch.", "इस बैच में आपको दिखने वाली कोई फ़ोटो नहीं मिली।")
+    else:
+        ack = sum(row.visibility == "acknowledged" for row in rows)
+        waiting = sum(row.visibility == "shared" for row in rows)
+        private = sum(row.visibility == "private" for row in rows)
+        guidance = guide(
+            "I checked the photo acknowledgements." if acknowledgement else f"I found {len(rows)} saved {'photo' if len(rows) == 1 else 'photos'}.",
+            "मैंने फ़ोटो की पुष्टि देखी।" if acknowledgement else f"मुझे {len(rows)} सहेजी हुई फ़ोटो मिलीं।",
+            details={
+                "en": f"{photo_descriptions(rows, 'en')} The contractor acknowledged {ack}. {waiting} are waiting for acknowledgement."
+                      + (f" {private} are still private." if private else ""),
+                "hi": f"{photo_descriptions(rows, 'hi')} ठेकेदार ने {ack} की पुष्टि की है। {waiting} की पुष्टि बाकी है।"
+                      + (f" {private} फ़ोटो अभी निजी हैं।" if private else ""),
+            },
+        )
+    return response(guidance, batch=domain.batch_view(db, batch), panel="evidence", **({"evidence": view(photo)} if photo else {}))
+
+
+def group_preview(db, batch, rows, review):
+    contractor = db.get(User, batch.contractor_id).name
+    includes_notes = any(row.notes for row in rows)
+    guidance = guide(
+        "Review these photos and confirm once to share them with the assigned contractor.",
+        "ये फ़ोटो जाँचें और ठेकेदार से साझा करने के लिए एक बार पुष्टि करें।",
+        details={
+            "en": f"Share {len(rows)} photos from batch {batch.id} with {contractor}. {photo_descriptions(rows, 'en')}"
+                  + (" Their recorded notes will also be shared. You can review them on screen." if includes_notes else ""),
+            "hi": f"{batch.id} बैच की {len(rows)} फ़ोटो {contractor} से साझा करें। {photo_descriptions(rows, 'hi')}"
+                  + (" उनके दर्ज नोट भी साझा होंगे। उन्हें स्क्रीन पर देख सकते हैं।" if includes_notes else ""),
+        },
+    )
+    return response(guidance, batch=domain.batch_view(db, batch), panel="evidence", review={
+        "id": review["id"], "guidance": guidance, "photos": [view(row) for row in rows], "batch_id": batch.id,
+    })
+
+
+def prepare_group(db, actor, context, batch_id, selection, recipient=None):
+    worker_only(actor)
+    batch = domain.get_batch(db, actor, batch_id, lock=True)
+    contractor = db.get(User, batch.contractor_id)
+    if recipient and recipient.casefold() != contractor.name.casefold():
+        raise GuidanceError(422, "Photos can be shared with the assigned contractor. Check the recipient.",
+                            "फ़ोटो इसी बैच के ठेकेदार से साझा कर सकते हैं। नाम जाँचें।")
+    ids = {item["id"] for item in selection}
+    if not 2 <= len(ids) <= 20 or len(ids) != len(selection):
+        raise GuidanceError(422, "Choose two to twenty distinct photos.", "दो से बीस अलग फ़ोटो चुनें।")
+    rows = [get(db, actor, batch, item["id"], lock=True) for item in selection]
+    for row, item in zip(rows, selection):
+        eligible(db, actor, batch, row, "share")
+        if item.get("version") is not None and row.version != item["version"]:
+            fail(409, STALE)
+    review = {"module": "evidence", "id": uid(), "action": "share_group", "batch_id": batch.id,
+              "contractor_id": batch.contractor_id,
+              "items": [{"id": row.id, "version": row.version, "hash": snapshot(row)} for row in rows]}
+    context.batch_review = review
+    return group_preview(db, batch, rows, review)
+
+
+def group_rows(db, actor, batch, review, *, lock=False):
+    worker_only(actor)
+    if batch.contractor_id != review["contractor_id"]:
+        fail(409, STALE)
+    rows = [get(db, actor, batch, item["id"], lock=lock) for item in review["items"]]
+    for row, item in zip(rows, review["items"]):
+        if row.version != item["version"] or snapshot(row) != item["hash"]:
+            fail(409, STALE)
+        eligible(db, actor, batch, row, "share")
+    return rows
+
+
 def preview(db, batch, row, review):
     instructions = {
         "label": (
@@ -340,6 +425,8 @@ def prepare(
 def recover(db, actor, review):
     try:
         batch = domain.get_batch(db, actor, review["batch_id"])
+        if review["action"] == "share_group":
+            return group_preview(db, batch, group_rows(db, actor, batch, review), review)
         row = get(db, actor, batch, review["evidence_id"])
         if row.version == review["version"] and snapshot(row) == review["hash"]:
             return preview(db, batch, row, review)
@@ -358,6 +445,18 @@ def decide(db, actor, context, review_id, decision, request_id):
             guide("Evidence review closed.", "साक्ष्य की समीक्षा बंद हुई।"), review=None
         )
     batch = domain.get_batch(db, actor, review["batch_id"], lock=True)
+    if review["action"] == "share_group":
+        rows = group_rows(db, actor, batch, review, lock=True)
+        for row in rows:
+            row.visibility = "shared"
+            row.version += 1
+        append(db, actor, batch, "evidence_share_group", request_id, {
+            "snapshots": [view(row) for row in rows], "previous_hashes": [item["hash"] for item in review["items"]],
+        })
+        return response(guide(
+            f"Shared {len(rows)} photos. The contractor can acknowledge each photo separately.",
+            f"{len(rows)} फ़ोटो साझा की गईं। ठेकेदार हर फ़ोटो की अलग पुष्टि कर सकते हैं।",
+        ), batch=domain.batch_view(db, batch), panel="evidence", review=None)
     row = get(db, actor, batch, review["evidence_id"], lock=True)
     action = review["action"]
     eligible(db, actor, batch, row, action)

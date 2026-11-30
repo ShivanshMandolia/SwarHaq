@@ -33,6 +33,33 @@ def prepare(client, batch, action, fields=None, status=200):
     return reply.json()
 
 
+def test_guided_return_review_reads_back_each_amount_and_rework_instruction(clients):
+    from .test_phase41 import turn
+
+    worker, contractor, _, _ = clients
+    acknowledged(worker, contractor)
+    steps = [
+        ("review krna hai", "batch"), ("A104", "accepted"), ("19", "rework_count"),
+        ("4", "rejected_count"), ("0", "disputed_count"), ("2", "rework_instruction"),
+        ("rework instructions resew the borders", "reason"),
+    ]
+    for text, clarification in steps:
+        result = turn(contractor, text, reply_language="en").json()
+        assert result["conversation"]["clarification"] == clarification
+        assert not result["confirmation_required"]
+    result = turn(contractor, "reason uneven stitching", reply_language="en").json()
+    review = result["review"]
+    message = result["conversation"]["speech"]["details"]["en"]
+    for value in ("1520 rupees", "320 rupees", "160 rupees", "resew the borders", "uneven stitching"):
+        assert value in message
+    assert review["return_fields"]["rejected"] == 0
+    assert worker.get("/batches/A104").json()["settlement_pending"] is None
+    assert turn(contractor, "haan", review_id=review["id"]).json()["batch"]["settlement_pending"] == "return"
+    worker_preview = command(worker, "review return A104")["review"]
+    assert "resew the borders" in worker_preview["guidance"]["details"]["en"]
+    assert command(worker, "haan", worker_preview)["batch"]["payable_paise"] == 152000
+
+
 def test_a104_wages_and_receipt(clients):
     worker, contractor, guest, _ = clients
     original = acknowledged(worker, contractor)
