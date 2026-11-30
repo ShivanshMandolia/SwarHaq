@@ -105,6 +105,8 @@ The persistent composer owns mutually exclusive Live Voice and Wispr Flow sessio
 
 `agent/history.py` executes up to three typed actor-scoped reports per turn. Report dates reflect issue, recorded return, accepted work or receipt, depending on the metric. `agent/reply.py` plans localized wording around deterministic guidance and returns conversation metadata. `speech-normalize.ts` converts authoritative figures and dates to spoken words. This upgrade uses the existing JSON context and needs no migration.
 
+Gemini selects ledger tools and generates public help in one request per conversational turn. Open work, earliest deadlines, comparable rates, receipt sources, rework value and rejected pieces are resolved from authorized rows and events. Follow-up explanations rerun the previous read. Guided tours use a Gemini-selected order of permitted sections and open one section per turn. The audio adapter uses a local voice for public and private replies and falls back only before playback starts.
+
 New return events record the existing photo label associations under the batch lock. The discrepancy check uses that snapshot so later uploads or relabelling cannot become earlier evidence after a clock correction. Older return events still use the stored timestamps. The association snapshot stays internal to the evidence comparison.
 
 The existing graph uses `client_commands.py` for allowlisted client actions. The frontend handles language, replay, one-time private readback, evidence camera and receipt preparation as typed actions. Camera commands request video only. A captured preview is local until the user explicitly saves it through the unchanged evidence API. WhatsApp preparation leaves external opening, recipient choice and sending to the user.

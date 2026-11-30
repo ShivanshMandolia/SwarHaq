@@ -65,6 +65,7 @@ export function createLiveVoiceSession(
   let finalText = "";
   let last: { text: string; at: number } | undefined;
   let listenStarted = 0;
+  let waitingForQuiet = false;
 
   function stopMic() {
     timers.clearTimeout(finalTimer);
@@ -123,11 +124,18 @@ export function createLiveVoiceSession(
   function sync() {
     if (!alive || stopped || !current.current.active) return;
     const options = current.current;
+    if (options.speaking) waitingForQuiet = true;
     if (options.speaking || processing || options.busy || !options.wantsTurn()) {
       stopMic();
       setStatus(options.speaking ? "speaking" : processing || options.busy ? "processing" : "paused");
       // Some speech engines start before React publishes the playback state.
       schedule(350);
+      return;
+    }
+    if (waitingForQuiet) {
+      waitingForQuiet = false;
+      setStatus("paused");
+      schedule(300);
       return;
     }
     if (recognition || finalText) return;
@@ -185,7 +193,13 @@ export function createLiveVoiceSession(
   }
 
   schedule(0);
-  return { stop, sync, pause: stopMic };
+  return {
+    stop, sync,
+    pause: () => {
+      waitingForQuiet = true;
+      stopMic();
+    },
+  };
 }
 
 export function useLiveVoice({

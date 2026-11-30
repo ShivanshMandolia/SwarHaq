@@ -80,3 +80,23 @@ device speakers were audible.
 The physical microphone, Wispr Flow Desktop, camera and audible pronunciation
 checks remain open. Browser recognition availability and Hinglish
 transcription vary by device and selected recognition locale.
+
+## Conversational follow-up
+
+- Live Gemini understood Hindi and Hinglish greetings, how to use voice, the
+  damaged-fabric question, current open work, the earliest deadline, payment
+  comparisons, and a request for a simpler follow-up. A day-only question
+  prompted for clarification. Typed transcripts sent to live Gemini advanced
+  the guided tour through Work, Money and Records with differently worded
+  requests. The browser also verified that the tour changed the visible
+  section and started speech.
+- Each natural-language turn uses one Gemini request. The model chooses a
+  typed query or navigation action and can compose public help. PostgreSQL
+  supplies authorized record values and integer-paise results. An unavailable
+  provider keeps local search and commands usable without interpreting an
+  incomplete record question as a new draft.
+- Normal replies and private details use the same local voice selection.
+  Browser audio that has begun is never replayed automatically in the
+  fallback voice, and late events from a cancelled reply cannot stop the
+  next one. Live Voice waits briefly for the audio to settle before
+  restarting the recognizer.

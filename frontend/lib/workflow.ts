@@ -40,7 +40,8 @@ type BatchControl = {
   piece?: number;
 };
 export type HistoryFilter = {
-  metric: "all" | "issued" | "returned" | "accepted" | "received" | "due" | "pending" | "rates" | "peak";
+  metric: "all" | "issued" | "returned" | "accepted" | "received" | "due" | "pending" | "rates" | "peak"
+    | "active" | "next_due" | "remaining" | "latest_rate" | "payment_sources" | "rework" | "rejected";
   start?: string;
   end?: string;
   item?: string;
@@ -70,6 +71,7 @@ export type Result = {
     phrasing: string;
   };
   history?: { metric: string; batch_ids: string[]; batch_count: number }[];
+  tour_active?: boolean;
   review?: {
     id: string;
     guidance: Guidance;
@@ -90,6 +92,7 @@ export function useWorkflow(
   const speech = useSpeechGuidance(user?.id, diagnosticsEnabled);
   const { announce, clear } = speech;
   const [thread, setThread] = useState(""),
+    [tourActive, setTourActive] = useState(false),
     [draft, setDraft] = useState<Draft | null>(null),
     [review, setReview] = useState<Result["review"]>(null),
     [refreshFailed, setRefreshFailed] = useState(false),
@@ -123,6 +126,7 @@ export function useWorkflow(
     setRefreshFailed(false);
     setAiStatus(undefined);
     setHistory(undefined);
+    setTourActive(false);
     readback.current = null;
     retry.current = null;
   }
@@ -169,6 +173,7 @@ export function useWorkflow(
     if (result.review !== undefined) setReview(result.review);
     if (!announceResponse) return;
     setHistory(result.history);
+    if (result.tour_active !== undefined || result.end_voice_session) setTourActive(!!result.tour_active);
     if (result.end_voice_session) setVoiceEnded((value) => value + 1);
     if (result.navigation && sections.includes(result.navigation)) onNavigate(result.navigation);
     if (result.batch)
@@ -201,7 +206,7 @@ export function useWorkflow(
     const guidance = result.conversation?.speech ?? result.guidance;
     if (guidance) {
       readback.current = result.confirmation_required ? guidance : null;
-      announce(guidance, false, result.conversation?.reply);
+      announce(guidance, false, result.conversation?.reply, result.confirmation_required);
     }
   }
 
@@ -260,7 +265,7 @@ export function useWorkflow(
       receive(result, view === navigation.current);
       retry.current = null;
       try {
-        await refresh();
+        if (path !== "/voice/turn" || result.conversation?.status === "operation_completed") await refresh();
       } catch {
         if (current === session.current) setRefreshFailed(true);
       }
@@ -281,6 +286,7 @@ export function useWorkflow(
     submission: "manual" | "auto" | "decision" | "live" | "wispr" = "manual",
     batchControl?: BatchControl,
     historyFilter?: HistoryFilter,
+    tourControl?: "next" | "stop",
   ) {
     if (!text.trim() || !thread || activeRequest.current) return;
     const heard = speech.heardReview(readback.current);
@@ -291,6 +297,7 @@ export function useWorkflow(
       reply_language: languagePreference,
       ...(batchControl ? { batch_control: batchControl } : {}),
       ...(historyFilter ? { history_filter: historyFilter } : {}),
+      ...(tourControl ? { tour_control: tourControl } : {}),
       ...(selectedBatch ? { selected_batch: selectedBatch } : {}),
       ...(selectedPhoto ? { selected_photo: selectedPhoto } : {}),
       ...(submission === "auto" || submission === "live" || submission === "wispr" ? { auto_submitted: true } : {}),
@@ -322,6 +329,7 @@ export function useWorkflow(
     review,
     speech,
     history,
+    tourActive,
     voiceEnded,
     languagePreference,
     changeLanguagePreference,
@@ -341,6 +349,7 @@ export function useWorkflow(
     send,
     runBatchAction: (action: BatchControl) => send(action.tool, "manual", action),
     searchHistory: (filter: HistoryFilter) => send("search work records", "manual", undefined, filter),
+    continueTour: (action: "next" | "stop") => send("guided tour", "manual", undefined, undefined, action),
     reloadDraft,
   };
 }

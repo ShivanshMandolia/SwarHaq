@@ -78,6 +78,9 @@ test("recognition submits stable finals once and restarts after speech", async (
   assert.equal(mic.microphones.length, 1);
   mic.options.current.speaking = false;
   await mic.tick();
+  assert.equal(mic.states.at(-1), "paused");
+  assert.equal(mic.microphones.length, 1);
+  await mic.tick();
   const second = mic.microphones[1];
   second.speak(0, "पच्चीस ब्लाउज़");
   second.onend();

@@ -62,7 +62,9 @@ Say `replay` or press **Replay** for the last general response. **Stop** interru
 
 For camera capture, say `open camera A104`, grant browser permission, and wait for the preview. Say `take photo`, then `save photo piece 04 condition stain`. A file upload and the manual capture form are available. To share a receipt, say `receipt A104`, review the preview, then say `prepare WhatsApp A104`. Open WhatsApp, choose the recipient and send it yourself.
 
-With Gemini configured, ask “Pichle hafte kitne paise mile?”, “Show me the ledger for the twenty-first”, or “What do I do if fabric arrives stained?” You can compare periods or switch topics and return to a draft. See [local commands](docs/COMMANDS.md) and the [Phase 4.1 verification report](docs/phase-41-acceptance.md).
+With Gemini configured, ask in your own words about open work, upcoming deadlines, earlier rates, receipts, rework, rejected pieces, or photo acknowledgement. You can compare periods or ask for a simpler explanation or a fictional example. Ask for a tour to open and explain each section in turn. Continue by voice or with **Next section**. See [local commands](docs/COMMANDS.md) and the [Phase 4.1 verification report](docs/phase-41-acceptance.md).
+
+In Live Voice, turn on **Speak private replies aloud in this session** if it is safe to speak wage and evidence details. For a single answer, ask the agent to read the details aloud or use the details button.
 
 ## Architecture
 

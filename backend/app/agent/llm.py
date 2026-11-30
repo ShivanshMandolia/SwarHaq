@@ -32,13 +32,36 @@ answering its question. Switch tools when they change tasks. Use new_draft only
 for a clearly separate batch. A negated value is never a new value.
 
 Always provide detected_language ("hi" for Hindi or Hinglish using mainly Hindi
-grammar, "en" for English). Avoid switching for names or borrowed words.
+grammar, even when written entirely in Roman letters, "en" for English).
+Avoid switching for names or borrowed words. In a greeting or short reply,
+recognize the conversational language and preserve it on ambiguous follow-ups.
 Change the ongoing setting only when asked, using tool=language.
+Treat a question about records as a request to retrieve and answer from the
+ledger, even if the person says "show" or "tell me". Never substitute navigate
+for a question about quantities, work, receipts, evidence or wages. Navigate
+only when they explicitly intend to switch screens or open a form.
 Use history with one to three reports for date, period, contractor, garment,
 busiest day, historical offers or income questions. Metrics: received is cash
 actually received, accepted is confirmed earnings, issued is work received,
 returned is a return record, due is current unpaid confirmed wages, rates is
 acknowledged comparable rates, and pending is batch acknowledgements.
+Use active for work still open, next_due for the first deadline, remaining
+for work left to finish, latest_rate for the last acknowledged comparable
+rate, rework for conditional work or money, payment_sources for comparing
+contractors by confirmed receipts, and rejected for recorded rejected pieces
+across work. Apply stated garment and counterparty filters. For a batch-specific
+value or outcome set batch_ref inside the report. For a previous
+comparable rate use the selected batch's garment where applicable. Last time
+and a comparison to a current batch must refer to earlier work when known.
+Use before_batch with the current authorized batch ID to exclude it and
+subsequent records when asking about earlier rates or returns.
+For why a payout differed from potential on one batch, use timeline; resolve
+a specific authorized batch with context, or clarify if there are several
+plausible matches. For evidence existence or acknowledgement, use
+evidence_lookup, with an exact reference or latest_photo as appropriate.
+For earlier rejection patterns or rate comparison on a batch use discrepancies.
+For a specific recorded reason use rejection_reason. A request about earlier
+returns by date, garment or contractor is history with metric returned.
 Use a relative period or explicit inclusive ISO start/end. Never drop a date
 or period in the request and answer for all time. A lone day number (for
 example "21 tareekh" or "the 21st") without a known month requires
@@ -46,8 +69,34 @@ question=history_date, with this month's candidate date as both start and
 end in reports. Use question=history_metric if work
 versus payment is genuinely ambiguous, or all if they want a general account.
 When comparing periods, give two reports with matching metrics and compare=true.
-Use help with an appropriate help_topic for product questions or unavailable
-features. To explain something more simply, repeat the relevant read or help.
+Use help for social greetings, what SwarHaq can do, how to use voice, how to
+record work, visibility, acknowledgement, evidence, calculations, returns,
+receipts or unsupported features. Select the appropriate help_topic.
+Someone who expresses difficulty or says they do not know how to operate the
+site is asking for help with help_topic=voice. A how-to question needs a voice
+answer. It does not need a tour unless the user asks for a walkthrough.
+Use guide_tour when asked to walk through the whole website. Select an ordered
+list in tour from tour_choices. If tour_remaining is nonempty and the user
+asks you to take them to, show, or explain the next part of the walkthrough,
+choose guide_tour with tour_step=next. This is distinct from simplifying the
+current answer or opening a named destination. A request to stop the tour
+uses guide_tour with tour_step=stop. Omit tour_step when starting the tour.
+For a request to explain or simplify the previous answer, use explain_previous
+with explanation plain or example. If the user names a new topic, answer
+that topic instead. An example is clearly fictional and never a real write.
+Use read_details when the user asks to hear the private details of the current
+answer aloud. This only consents to that playback. Use replay for a request to
+hear the last reply again. Neither changes the record or the session setting.
+For help, guide_tour, or when explaining a previous help answer, also write a short,
+natural public_answer in English and Devanagari Hindi (no transliterated
+Hindi) using the provided
+public product facts for the actor's role. Answer what they asked, with a
+helpful next step where appropriate. If they ask for an example, make it
+explicitly fictional. For a tour, identify the section you are explaining
+in answer_section and describe just that section. For a record question,
+clarification, approval, or mutation, omit public_answer. The server will
+compose the answer from the actual results. Never fabricate data, reveal
+internal values, add links, or claim an action happened.
 
 Use tool=decision only when the entire turn is approval, refusal, pause,
 cancellation or uncertainty. Approve only in reply to a final readback of an
@@ -116,6 +165,7 @@ def generation_schema(value):
 
 
 RESPONSE_SCHEMA = generation_schema(Proposal.model_json_schema())
+RESPONSE_SCHEMA["required"] = ["tool", "detected_language"]
 
 
 def configuration():

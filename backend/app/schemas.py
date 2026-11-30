@@ -6,13 +6,18 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 class HistoryFilter(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    metric: Literal["all", "issued", "returned", "accepted", "received", "due", "pending", "rates", "peak"] = "all"
+    metric: Literal[
+        "all", "issued", "returned", "accepted", "received", "due", "pending", "rates", "peak",
+        "active", "next_due", "remaining", "latest_rate", "payment_sources", "rework", "rejected",
+    ] = "all"
     start: date | None = None
     end: date | None = None
     period: Literal["today", "yesterday", "this_week", "last_week", "this_month", "last_month"] | None = None
     contractor: str | None = Field(default=None, min_length=1, max_length=100)
     worker: str | None = Field(default=None, min_length=1, max_length=100)
     item: str | None = Field(default=None, min_length=1, max_length=120)
+    batch_ref: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9-]{1,31}$")
+    before_batch: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9-]{1,31}$")
     status: Literal["private", "shared", "pending", "acknowledged", "declined"] | None = None
 
     @model_validator(mode="after")
@@ -21,8 +26,8 @@ class HistoryFilter(BaseModel):
             raise ValueError("Choose explicit dates or a relative period")
         if self.start and self.end and self.start > self.end:
             raise ValueError("The start date follows the end date")
-        if self.metric in ("due", "pending") and (self.period or self.start or self.end):
-            raise ValueError("Current balances and acknowledgements have no date filter")
+        if self.metric in ("due", "pending", "active", "next_due", "remaining", "rework") and (self.period or self.start or self.end):
+            raise ValueError("This current-status metric has no date filter")
         return self
 
 
@@ -94,3 +99,4 @@ class Turn(RequestId):
     heard_review: bool = False
     reply_language: Literal["auto", "en", "hi"] | None = None
     history_filter: HistoryFilter | None = None
+    tour_control: Literal["next", "stop"] | None = None

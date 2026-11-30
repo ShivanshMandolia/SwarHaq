@@ -424,6 +424,16 @@ export default function Home() {
                 workflow.speech.message?.guidance.details?.en
             }
           />
+          {workflow.tourActive && (
+            <div className="action-row" aria-label={workflow.speech.language === "hi" ? "वेबसाइट की सैर" : "Guided tour"}>
+              <Button type="button" disabled={workflow.busy} onClick={() => void workflow.continueTour("next")}>
+                {workflow.speech.language === "hi" ? "आगे" : "Next section"}
+              </Button>
+              <Button type="button" variant="outline" disabled={workflow.busy} onClick={() => void workflow.continueTour("stop")}>
+                {workflow.speech.language === "hi" ? "सैर रोकें" : "End tour"}
+              </Button>
+            </div>
+          )}
           {workflow.review && (
             <section
               className="panel"

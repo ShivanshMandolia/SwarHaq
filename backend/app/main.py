@@ -480,7 +480,7 @@ def batch_acknowledge(
 def voice_turn(data: Turn, actor=Depends(current_user), db: Session = Depends(get_db)):
     payload = data.model_dump(mode="json")
     # Optional context and submission fields preserve existing replay fingerprints.
-    for key in ("review_id", "selected_batch", "selected_photo", "auto_submitted", "explicit_decision", "batch_control", "voice_input", "heard_review", "reply_language", "history_filter"):
+    for key in ("review_id", "selected_batch", "selected_photo", "auto_submitted", "explicit_decision", "batch_control", "voice_input", "heard_review", "reply_language", "history_filter", "tour_control"):
         if not payload[key]:
             payload.pop(key)
     return write_once(

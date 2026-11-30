@@ -2,6 +2,9 @@
 
 ## Phase 4.1 conversational agent
 
+- Extended the agent with DB reads for open work, deadlines, prior rates, receipt comparisons, rework, rejected pieces and photo acknowledgement. Help can explain the relevant workflow, clarify its prior answer and guide each role through the appropriate screens.
+- Private details and public replies use local voices. Synthesis failures after playback starts leave replay and text available. The microphone pauses briefly after playback before listening again.
+
 - Added Live Voice, retained Wispr Flow Desktop, and kept typed forms on the same LangGraph conversation.
 - Added actor-scoped reports for issue, return, acceptance and receipt dates, period comparisons, application guidance, and topic changes. Manual ledger search works without a key.
 - Added semantic spoken approvals, exact readback and session consent, Hindi and English pronunciation, and automatic reply language.

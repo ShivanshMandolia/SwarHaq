@@ -487,12 +487,19 @@ const historyMetrics = [
   ["pending", "Pending acknowledgements", "बाकी पुष्टि"],
   ["rates", "Acknowledged rates", "पुष्टि हुई दरें"],
   ["peak", "Busiest issue days", "सबसे ज़्यादा काम वाले दिन"],
+  ["active", "Open batches", "खुले बैच"],
+  ["next_due", "Earliest deadline", "सबसे पहली तारीख"],
+  ["remaining", "Open work and rework pieces", "खुला काम और दोबारा करने के पीस"],
+  ["latest_rate", "Latest acknowledged rate", "पिछली पुष्टि वाली दर"],
+  ["payment_sources", "Receipts by contractor", "ठेकेदार के हिसाब से भुगतान"],
+  ["rework", "Conditional rework value", "दोबारा काम की शर्त वाली रकम"],
+  ["rejected", "Confirmed rejected pieces", "पुष्टि हुए अस्वीकृत पीस"],
 ] as const;
 
 export function WorkHistory({ workflow, role }: { workflow: Workflow; role: User["role"] }) {
   const [metric, setMetric] = useState<HistoryFilter["metric"]>("all");
   const hi = workflow.speech.language === "hi";
-  const dated = metric !== "due" && metric !== "pending";
+  const dated = !["due", "pending", "active", "next_due", "remaining", "rework"].includes(metric);
   return (
     <details className="panel" lang={workflow.speech.language}>
       <summary>{hi ? "काम और भुगतान खोजें" : "Search work and payments"}</summary>
@@ -771,9 +778,14 @@ export function Composer({
         </fieldset>
       )}
       {mode === "live" && (
-        <p className="voice-turn" role="status" lang={speech.language}>
-          {liveLabels[live.status][speech.language]} {live.interim && <span>{live.interim}</span>}
-        </p>
+        <div className="voice-turn" lang={speech.language}>
+          <p role="status">{liveLabels[live.status][speech.language]} {live.interim && <span>{live.interim}</span>}</p>
+          <label>
+            <input type="checkbox" checked={speech.autoDetails}
+              onChange={(event) => speech.changeAutoDetails(event.target.checked)} />
+            {" "}{hi ? " इस सत्र में निजी जवाब भी बोलें" : "Speak private replies aloud in this session"}
+          </label>
+        </div>
       )}
       {voiceMode && (
         <p className="voice-turn" role="status" lang={speech.language}>

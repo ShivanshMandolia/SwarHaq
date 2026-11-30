@@ -53,6 +53,8 @@ def load_context(state):
 def interpret(state):
     db, actor, turn = (state["runtime"][k] for k in ("db", "actor", "turn"))
     context, active = state["conversation"], state.get("active")
+    if turn.tour_control:
+        return {"parsed": {}, "intent": "proposal", "proposal": Proposal(tool="guide_tour", tour_step=turn.tour_control), "provider_status": "explicit"}
     if turn.history_filter:
         return {"parsed": {}, "intent": "proposal", "proposal": Proposal(tool="history", reports=[turn.history_filter]), "provider_status": "explicit"}
     if turn.batch_control:
@@ -131,7 +133,14 @@ def interpret(state):
         return {"parsed": {}, "intent": "proposal", "proposal": Proposal(tool="end_session"), "provider_status": status}
     if bare in ("resume", "continue draft", "मसौदा फिर खोलो"):
         return {"parsed": {}, "intent": "resume", "provider_status": status}
-    return {**fallback(state), "provider_status": status}
+    parsed = fallback(state)
+    if config == "configured" and parsed["intent"] == "issue":
+        fields = parsed["fields"]
+        bound_draft = bool(active and turn.draft_id == active.id and turn.expected_version == active.version)
+        complete = {"item", "quantity", "rate_paise", "due_date"}.issubset(fields)
+        if not (bound_draft or complete):
+            parsed = {"intent": "unknown", "parsed": {}, "fields": {}}
+    return {**parsed, "provider_status": status}
 
 
 def check_report_date(proposal, text):
@@ -147,7 +156,7 @@ def check_report_date(proposal, text):
     except ValueError:
         candidate = None
     first = proposal.reports[0] if proposal.reports else HistoryFilter()
-    if first.metric in ("due", "pending"):
+    if first.metric in ("due", "pending", "active", "next_due", "remaining", "rework"):
         first = first.model_copy(update={"metric": "all"})
     reports = [first.model_copy(update={"start": candidate, "end": candidate})] if candidate else []
     return proposal.model_copy(update={"reports": reports, "question": "history_date"})
@@ -188,6 +197,9 @@ def resolve_references(state):
     if proposal:
         fields, question = conversation.issue_fields(db, actor, proposal)
         return {"fields": fields, "question": question}
+    if state["intent"] == "unknown" and not state.get("active"):
+        # A name in a question is not a request to create a draft.
+        return {}
     fields = dict(state["fields"])
     text = normalize(turn.text)
     matches = [
@@ -483,19 +495,22 @@ def proposal_turn(state):
 def respond(state):
     result = dict(state.get("result") or {})
     active = state.get("active")
-    if not result and active and state["intent"] == "unknown":
+    if not result and active and state["intent"] == "unknown" and state["provider_status"] in ("disabled", "missing_key"):
         draft = batches.draft_view(state["runtime"]["db"], active)
         if draft["missing"]:
             result = batches.draft_response(draft)
     if not result:
+        unavailable = state["provider_status"] not in ("active", "explicit", "missing_key", "disabled")
+        fallback_words = (
+            "I couldn’t reach the language assistant for that question. Try asking again in a moment. Basic ledger commands are still available.",
+            "इस सवाल का जवाब देने के लिए भाषा सहायक अभी उपलब्ध नहीं है। थोड़ी देर में फिर पूछिए। खाते के सामान्य काम अभी भी कर सकते हैं।",
+        ) if unavailable else (
+            "I didn’t catch what you wanted to know. Are you asking about your work, wages, photos, or how to use SwarHaq?",
+            "मैं समझ नहीं पाई कि आप क्या जानना चाहते हैं। काम, मज़दूरी, फ़ोटो या स्वर हक़ चलाने के बारे में पूछ रहे हैं?",
+        )
         guidance = guide(
-            state["parsed"].get(
-                "error",
-                "I did not understand. Try listing batches, say help, or choose an option in the menu.",
-            ),
-            state["parsed"].get(
-                "error_hi", "कमांड समझ नहीं आई। बैच की सूची माँगें, मदद कहें या मेन्यू से विकल्प चुनें।"
-            ),
+            state["parsed"].get("error", fallback_words[0]),
+            state["parsed"].get("error_hi", fallback_words[1]),
         )
         result = {"response_text": guidance["text"]["en"], "guidance": guidance}
     updated_draft = result.get("draft") or {}

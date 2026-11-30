@@ -15,7 +15,7 @@ Tool = Literal[
     "evidence_lookup", "evidence_capture", "evidence_label", "evidence_share",
     "evidence_acknowledge", "discrepancies", "private_review", "camera_open",
     "camera_capture", "camera_close", "photo_save", "language", "replay",
-    "read_details", "cancel_request", "clarify", "history", "help", "resume", "decision", "end_session",
+    "read_details", "cancel_request", "clarify", "history", "help", "guide_tour", "resume", "decision", "end_session", "explain_previous",
 ]
 Question = Literal[
     "intent", "batch", "contractor", "photo", "piece", "reason", "accepted",
@@ -23,6 +23,16 @@ Question = Literal[
     "issue_date", "condition", "label", "history_date", "history_metric",
 ]
 Condition = Literal["stain", "tear", "defect", "other"]
+HelpTopic = Literal[
+    "greeting", "overview", "voice", "issue", "visibility", "acknowledgement", "evidence", "money", "returns", "receipt", "unavailable",
+]
+TourSection = Literal["work", "money", "records", "pending", "workers", "help"]
+
+
+class PublicAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    en: str = Field(min_length=1, max_length=520)
+    hi: str = Field(min_length=1, max_length=520)
 
 
 class Proposal(BaseModel):
@@ -71,7 +81,13 @@ class Proposal(BaseModel):
     decision: Literal["approve", "refuse", "pause", "cancel", "uncertain"] | None = None
     reports: list[HistoryFilter] = Field(default_factory=list, max_length=3)
     compare: bool = False
-    help_topic: Literal["overview", "evidence", "money", "returns", "receipt", "unavailable"] = "overview"
+    help_topic: HelpTopic = "overview"
+    tour: list[TourSection] = Field(default_factory=list, max_length=6)
+    tour_step: Literal["next", "stop"] | None = None
+    public_answer: PublicAnswer | None = None
+    answer_section: TourSection | None = None
+    explanation: Literal["plain", "example"] | None = None
+    evidence_ack_status: bool = False
 
 
 TOOLS_BY_ROLE = {
@@ -87,7 +103,7 @@ TOOLS_BY_ROLE = {
 COMMON_TOOLS = frozenset({
     "query", "list_work", "navigate", "balance", "timeline", "rejection_reason",
     "receipt", "whatsapp_prepare", "evidence_lookup", "discrepancies", "language",
-    "replay", "read_details", "cancel_request", "clarify", "history", "help", "resume", "decision", "end_session",
+    "replay", "read_details", "cancel_request", "clarify", "history", "help", "guide_tour", "resume", "decision", "end_session", "explain_previous",
 })
 
 

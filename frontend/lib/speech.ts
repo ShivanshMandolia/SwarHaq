@@ -51,6 +51,8 @@ export function useSpeechGuidance(
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const speechActive = useRef(false);
   const beforePlayback = useRef<(() => void) | null>(null);
+  const latestRequiresReadback = useRef(false);
+  const offeredReadback = useRef(false);
   const voiceTurnCue = useRef(false);
   const voicePreferenceSet = useRef(false);
   const diagnosticsOn = useRef(false);
@@ -138,6 +140,7 @@ export function useSpeechGuidance(
     setDiagnostics([]);
     voiceTurnCue.current = false;
     voicePreferenceSet.current = false;
+    offeredReadback.current = false;
     interrupted.current = false;
   }, [actorId, clear]);
 
@@ -171,7 +174,8 @@ export function useSpeechGuidance(
           ...source, [language]: normalizeForSpeech(spoken, language) + (voiceTurnCue.current ? suffix : ""),
         } }
         : guidance;
-      void player.current.play(playback, language, rate, privateDetails, report, builtIn || preferBuiltIn);
+      // Prefer the same local voice for public replies and private readbacks.
+      void player.current.play(playback, language, rate, privateDetails, report, builtIn || preferBuiltIn, true);
     }
   }, []);
 
@@ -180,18 +184,30 @@ export function useSpeechGuidance(
     const details = guidance.details;
     if (autoDetails && details?.[language] && providerRef.current?.hasVoice(language, true)) {
       const instruction = guidance.text[language];
-      const reply = details[language].includes(instruction)
+      const reply = !latestRequiresReadback.current || details[language].includes(instruction)
         ? details[language]
         : `${details[language]} ${instruction}`;
       play({ ...guidance, details: { ...details, [language]: reply } }, true, suppressed);
       return;
     }
+    if (details?.[language] && !autoDetails && !settings.current.muted && !suppressed && !offeredReadback.current) {
+      offeredReadback.current = true;
+      play({
+        ...guidance,
+        text: {
+          en: guidance.text.en + " If it’s safe to say the details aloud, you can ask me to read them or enable private replies for this session.",
+          hi: guidance.text.hi + " अगर निजी जानकारी बोलना ठीक है, तो मुझसे विवरण सुनाने को कहिए या इस सत्र में निजी जवाब चालू कीजिए।",
+        },
+      });
+      return;
+    }
     play(guidance, false, suppressed);
   }, [play]);
 
-  const announce = useCallback((guidance: Guidance, error = false, display = guidance) => {
+  const announce = useCallback((guidance: Guidance, error = false, display = guidance, requiresReadback = false) => {
     privateReadback.current = null;
     latest.current = guidance;
+    latestRequiresReadback.current = requiresReadback;
     setMessage({ guidance: display, error });
     playReply(guidance, interrupted.current);
   }, [playReply]);
@@ -257,7 +273,7 @@ export function useSpeechGuidance(
     interrupted.current = false;
     settings.current.muted = false;
     setMuted(false);
-    play(testMessage, false, false, true);
+    play(testMessage);
   }
 
   function changeSource(useBuiltIn: boolean) {

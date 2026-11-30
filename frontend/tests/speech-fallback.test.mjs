@@ -11,7 +11,7 @@ function providers(isNativeAvailable, nativePlay) {
     onAvailabilityChange: () => () => {},
     speak: async (request, signal, onStart) => {
       calls.push(["browser", request]);
-      await nativePlay?.(signal);
+      await nativePlay?.(signal, onStart);
       onStart("browser");
     },
   }, {
@@ -51,5 +51,16 @@ test("cancelling browser playback cannot start the fallback", async () => {
   await assert.rejects(compose.speak(hindi, controller.signal, () => {}));
   assert.deepEqual(calls, [["browser", hindi]]);
   await compose.speak(hindi, controller.signal, () => {});
+  assert.deepEqual(calls, [["browser", hindi]]);
+});
+
+test("an error after audible playback does not repeat the line in another voice", async () => {
+  const starts = [];
+  const { compose, calls } = providers(() => true, (_signal, onStart) => {
+    onStart("browser");
+    throw new Error("Voice interrupted after starting");
+  });
+  await assert.rejects(compose.speak(hindi, new AbortController().signal, (voice) => starts.push(voice)));
+  assert.deepEqual(starts, ["browser"]);
   assert.deepEqual(calls, [["browser", hindi]]);
 });

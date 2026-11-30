@@ -427,6 +427,11 @@ def rejection_guidance(db, actor, batch_id):
         if entry["type"] in ("return_confirmed", "demo_outcome") and entry["reason"]
     ))
     recorded = " / ".join(reasons)
+    labels = ", ".join(dict.fromkeys(
+        item["label"] for entry in result["events"]
+        if entry["type"] in ("return_confirmed", "demo_outcome")
+        for item in entry["findings"] if item["outcome"] == "rejected"
+    ))
     return guide(
         "I opened the recorded return details.",
         "मैंने दर्ज वापसी का विवरण खोल दिया है।",
@@ -434,10 +439,10 @@ def rejection_guidance(db, actor, batch_id):
             "en": f"{count} pieces were rejected. " + (
                 f"The recorded reason for the return exceptions is: {recorded}."
                 if recorded else "No reason was recorded."
-            ),
+            ) + (f" Recorded piece labels: {labels}." if labels else ""),
             "hi": f"{count} पीस अस्वीकृत हुए। " + (
                 f"वापसी में दर्ज वजह है: {recorded}।" if recorded else "कोई वजह दर्ज नहीं है।"
-            ),
+            ) + (f" दर्ज पीस नंबर: {labels}।" if labels else ""),
         },
     )
 
@@ -479,7 +484,7 @@ def financial_guidance(row, panel):
         "payable_paise": ("The confirmed wages come to {}.", "{} की मज़दूरी पक्की हो चुकी है।"),
         "received_paise": ("The worker has received {}.", "कामगार को {} मिल चुके हैं।"),
         "balance_paise": ("The worker has {} left to receive.", "कामगार को {} मिलने बाकी हैं।"),
-        "rework_paise": ("The work to redo is worth {}.", "दोबारा किए जाने वाले काम की रकम {} है।"),
+        "rework_paise": ("The work to redo has a conditional value of {}.", "दोबारा किए जाने वाले काम की शर्त वाली रकम {} है।"),
         "disputed_paise": ("The amount under dispute is {}.", "{} की रकम पर विवाद है।"),
     }
     return guide(

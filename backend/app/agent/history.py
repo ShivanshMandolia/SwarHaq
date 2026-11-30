@@ -4,17 +4,21 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from .. import batch_review, domain
-from ..guidance import GuidanceError, amount, guide
+from ..guidance import HINDI_ITEMS, GuidanceError, amount, guide
 from ..models import Batch, Event, SettlementProposal, User
+from ..piece_labels import piece_label
 
 LOCAL = ZoneInfo("Asia/Kolkata")
 LIMIT = 2000
 EVENT_LIMIT = 20000
 EVENTS = ("return_proposed", "return_confirmed", "demo_outcome", "payment_confirmed", "demo_payment_confirmed")
+CONFIRMED_RETURNS = ("return_confirmed", "demo_outcome")
+CONFIRMED_RECEIPTS = ("payment_confirmed", "demo_payment_confirmed")
+CURRENT_WORK = {"active", "next_due", "remaining"}
 TOPICS = {
     "overview": ("I can help you check work, confirmed wages, payments and photos. Workers can register batches and contractors can acknowledge shared batches.", "मैं काम, पक्की मज़दूरी, भुगतान और फ़ोटो का हिसाब बता सकती हूँ। कामगार बैच दर्ज कर सकते हैं और ठेकेदार साझा बैच की पुष्टि कर सकते हैं।"),
     "evidence": ("If the fabric arrives damaged, open the batch and take a photo or choose a file. Add the piece number if you know it. The photo stays private until you choose to share it.", "कपड़ा पहले से खराब हो तो बैच खोलकर फ़ोटो लें या फ़ाइल चुनें। पीस का नंबर पता हो तो जोड़ें। जब तक आप साझा नहीं करते, फ़ोटो निजी रहती है।"),
@@ -41,14 +45,25 @@ def report(db, actor, filters, today):
     contractor, worker = aliased(User), aliased(User)
     query = select(Batch, contractor.name, worker.name).join(contractor, Batch.contractor_id == contractor.id).join(worker, Batch.worker_id == worker.id)
     query = domain.scope_batches(query, actor)
+    if filters.batch_ref:
+        batch = domain.get_batch(db, actor, filters.batch_ref)
+        query = query.where(Batch.id == batch.id)
+    if filters.before_batch:
+        reference = domain.get_batch(db, actor, filters.before_batch)
+        query = query.where(Batch.created_at < reference.created_at)
+        if not filters.item and filters.metric in ("rates", "latest_rate"):
+            query = query.where(func.lower(Batch.item) == reference.item.lower())
     for field, value in ((contractor.name, filters.contractor), (worker.name, filters.worker), (Batch.item, filters.item)):
         if value:
             query = query.where(field.icontains(value, autoescape=True))
     if filters.status:
         field = Batch.visibility if filters.status in ("shared", "private") else Batch.acknowledgement
         query = query.where(field == filters.status)
-    if filters.metric in ("pending", "rates"):
+    metric = filters.metric
+    if metric in ("pending", "rates", "latest_rate"):
         query = query.where(Batch.acknowledgement == ("pending" if filters.metric == "pending" else "acknowledged"))
+    if metric in CURRENT_WORK:
+        query = query.where(Batch.acknowledgement != "declined")
     rows = list(db.execute(query.order_by(Batch.created_at.desc(), Batch.id).limit(LIMIT + 1)))
     if len(rows) > LIMIT:
         raise too_many()
@@ -61,11 +76,13 @@ def report(db, actor, filters, today):
         return day and (not start or day >= start) and (not end or day <= end)
 
     missing_issue_date = sum(not row[0].issued_date for row in rows)
-    if filters.metric in ("issued", "peak", "rates") and (start or end):
+    if metric in ("issued", "peak", "rates", "latest_rate") and (start or end):
         rows = [row for row in rows if includes(row[0].issued_date)]
     event_types = {
         "returned": ("return_proposed", "demo_outcome"), "accepted": ("return_confirmed", "demo_outcome"),
-        "received": ("payment_confirmed", "demo_payment_confirmed"),
+        "received": CONFIRMED_RECEIPTS, "payment_sources": CONFIRMED_RECEIPTS,
+        "active": CONFIRMED_RETURNS, "next_due": CONFIRMED_RETURNS, "remaining": CONFIRMED_RETURNS,
+        "rework": CONFIRMED_RETURNS, "rejected": CONFIRMED_RETURNS,
         "due": ("return_confirmed", "demo_outcome", "payment_confirmed", "demo_payment_confirmed"),
         "all": EVENTS,
     }.get(filters.metric, ())
@@ -78,6 +95,11 @@ def report(db, actor, filters, today):
         SettlementProposal.id.in_(returns), SettlementProposal.status.in_(("pending", "confirmed")),
     ))) if returns else set()
     totals = dict.fromkeys(("issued", "returned", "accepted", "payable_paise", "received_paise"), 0)
+    completions = set()
+    rework_paise = rework_count = rejected_count = 0
+    rejected_labels = []
+    receipts = Counter()
+    contractor_names = {row[0].contractor_id: row[1] for row in rows}
     issued_by_day = Counter()
     matched = set()
     event_count = 0
@@ -87,7 +109,7 @@ def report(db, actor, filters, today):
                 totals["issued"] += batch.quantity
             if batch.issued_date:
                 issued_by_day[batch.issued_date.isoformat()] += batch.quantity
-            if filters.metric in ("all", "issued", "pending", "rates", "peak", "due"):
+            if metric in ("all", "issued", "pending", "rates", "latest_rate", "peak", "due"):
                 matched.add(batch.id)
     for event in events:
         payload = event.payload
@@ -102,21 +124,43 @@ def report(db, actor, filters, today):
         matched.add(event.batch_id)
         if event.type in ("return_proposed", "demo_outcome"):
             totals["returned"] += sum(payload.get(key, 0) for key in domain.OUTCOMES)
-        if event.type in ("return_confirmed", "demo_outcome"):
+        batch = by_id[event.batch_id]
+        if event.type in CONFIRMED_RETURNS:
+            completions.add(batch.id)
+            rate = payload.get("rate_paise", batch.rate_paise)
             totals["accepted"] += payload["accepted"]
-            totals["payable_paise"] += payload["accepted"] * payload.get("rate_paise", by_id[event.batch_id].rate_paise)
-        if event.type in ("payment_confirmed", "demo_payment_confirmed"):
+            totals["payable_paise"] += payload["accepted"] * rate
+            rework_count += payload.get("rework", 0)
+            rework_paise += payload.get("rework", 0) * rate
+            rejected_count += payload.get("rejected", 0)
+            if metric == "rejected":
+                rejected_labels.extend(piece_label(batch.id, item["piece"]) for item in payload.get("findings", ()) if item["outcome"] == "rejected")
+        if event.type in CONFIRMED_RECEIPTS:
             totals["received_paise"] += payload["amount_paise"]
+            receipts[batch.contractor_id] += payload["amount_paise"]
+    work = []
+    if metric in CURRENT_WORK:
+        work = sorted((batch for batch in by_id.values() if batch.id not in completions), key=lambda batch: (batch.due_date, batch.id))
+        matched = {batch.id for batch in work}
+    rate_rows = list(by_id.values()) if metric in ("rates", "latest_rate") else []
+    if metric == "latest_rate" and rate_rows:
+        rate_rows.sort(key=lambda batch: (batch.issued_date or batch.created_at.date(), batch.created_at, batch.id), reverse=True)
+        matched = {rate_rows[0].id}
     peak = max(issued_by_day.values(), default=0)
     rates = [batch.rate_paise for batch in by_id.values()] if filters.metric == "rates" else []
     return {
         "metric": filters.metric, "start": start.isoformat() if start else None, "end": end.isoformat() if end else None, **totals,
         "due_paise": totals["payable_paise"] - totals["received_paise"] if filters.metric == "due" else None,
-        "batch_count": len(matched), "batch_ids": [key for key in by_id if key in matched][:20],
+        "batch_count": len(matched), "batch_ids": ([batch.id for batch in work] if metric in CURRENT_WORK else [key for key in by_id if key in matched])[:20],
         "rates": {"low": min(rates), "high": max(rates)} if rates else None,
         "peak": {"quantity": peak, "dates": sorted(day for day, count in issued_by_day.items() if count == peak)[:10]} if peak else None,
         "event_count": event_count,
         "missing_issue_date": missing_issue_date,
+        "work": [{"item": batch.item, "due": batch.due_date.isoformat()} for batch in work[:5]],
+        "latest_rate": {"item": rate_rows[0].item, "rate_paise": rate_rows[0].rate_paise} if rate_rows else None,
+        "payment_sources": [{"contractor": contractor_names[key], "received_paise": paid} for key, paid in sorted(receipts.items(), key=lambda pair: (-pair[1], contractor_names[pair[0]], pair[0]))[:5]],
+        "rework": rework_count, "rework_paise": rework_paise,
+        "rejected": rejected_count, "rejected_labels": sorted(set(rejected_labels))[:12],
     }
 
 
@@ -143,6 +187,45 @@ def words(row, lang):
         sentence = f"{value('received_paise')} मिलने की पुष्टि हुई।" if hi else f"confirmed payments totaled {value('received_paise')}."
     elif m == "due":
         sentence = f"अभी पक्की मज़दूरी में से {value('due_paise')} मिलने बाकी हैं।" if hi else f"The current confirmed unpaid wages are {value('due_paise')}."
+    elif m in CURRENT_WORK:
+        work = row["work"]
+        if m == "remaining":
+            sentence = (f"{row['batch_count']} बैच की वापसी पक्की नहीं हुई है। {row['rework']} पीस दोबारा करने के लिए दर्ज हैं। अधूरे पीस की गिनती अलग से दर्ज नहीं है।" if hi
+                        else f"{row['batch_count']} batches have no confirmed return. {row['rework']} pieces are recorded for rework. The ledger does not track unfinished pieces within an open batch.")
+        elif not work:
+            sentence = "अभी कोई खुला बैच नहीं मिला।" if hi else "I found no open batches."
+        elif m == "next_due" or row.get("plain"):
+            first = work[0]
+            item = HINDI_ITEMS.get(first["item"].lower(), first["item"]) if hi else first["item"]
+            sentence = f"सबसे पहले {item} का काम {first['due']} तक देना है।" if hi else f"The earliest recorded deadline is {first['due']} for {item}."
+            if m == "active":
+                sentence = (f"अभी {row['batch_count']} काम खुले हैं। " if hi else f"You have {row['batch_count']} open jobs. ") + sentence
+        else:
+            items = ", ".join(dict.fromkeys(HINDI_ITEMS.get(part["item"].lower(), part["item"]) if hi else part["item"] for part in work))
+            sentence = f"अभी {row['batch_count']} बैच खुले हैं। इनमें {items} हैं।" if hi else f"You have {row['batch_count']} open batches. They include {items}."
+    elif m == "latest_rate":
+        latest = row["latest_rate"]
+        if latest:
+            rate = amount(latest["rate_paise"], lang)
+            sentence = f"{latest['item']} की पिछली पुष्टि वाली दर {rate} प्रति पीस थी।" if hi else f"The latest matching acknowledged rate for {latest['item']} was {rate} per piece."
+        else:
+            sentence = "कोई मिलती हुई पुष्टि वाली दर नहीं मिली।" if hi else "I found no matching acknowledged rate."
+    elif m == "payment_sources":
+        sources = row["payment_sources"]
+        if sources:
+            top = sources[0]["received_paise"]
+            names = ", ".join(source["contractor"] for source in sources if source["received_paise"] == top)
+            paid = amount(top, lang)
+            sentence = f"सबसे ज़्यादा पुष्टि वाला भुगतान {names} से {paid} दर्ज है।" if hi else f"The highest confirmed total is {paid}, from {names}."
+        else:
+            sentence = "पुष्टि वाला कोई भुगतान नहीं मिला।" if hi else "I found no confirmed receipts."
+    elif m == "rework":
+        sentence = f"{row['rework']} पीस दोबारा काम के लिए दर्ज हैं। उनकी शर्त वाली रकम {value('rework_paise')} है।" if hi else f"There are {row['rework']} pieces recorded for rework, with a conditional value of {value('rework_paise')}."
+    elif m == "rejected":
+        labels = ", ".join(row["rejected_labels"])
+        sentence = f"{row['rejected']} अस्वीकृत पीस दर्ज हैं।" if hi else f"The confirmed returns record {row['rejected']} rejected pieces."
+        if labels:
+            sentence += f" दर्ज पीस नंबर हैं {labels}।" if hi else f" Recorded labels include {labels}."
     elif m == "issued":
         sentence = f"{row['issued']} पीस दिए गए।" if hi else f"{row['issued']} pieces were issued."
     elif m == "returned":
@@ -173,18 +256,32 @@ def words(row, lang):
     return line[:1].upper() + line[1:] if not hi else line
 
 
-def answer(db, actor, filters, compare):
+def answer(db, actor, filters, compare, explanation=None):
     today = datetime.now(LOCAL).date()
     rows = [report(db, actor, item, today) for item in filters]
-    details = {lang: " ".join(words(row, lang) for row in rows) for lang in ("en", "hi")}
+    details = {lang: " ".join(words({**row, "plain": explanation == "plain"}, lang) for row in rows) for lang in ("en", "hi")}
     if compare and len(rows) >= 2 and rows[0]["metric"] == rows[1]["metric"]:
         key = {"received": "received_paise", "accepted": "payable_paise"}.get(rows[0]["metric"])
         if key:
-            difference = abs(rows[0][key] - rows[1][key])
-            counts = [row["event_count"] for row in rows[:2]]
-            details["en"] += f" The difference is {amount(difference, 'en')}, from {counts[0]} confirmed entries in the first period and {counts[1]} in the second. The ledger records when entries were confirmed."
-            details["hi"] += f" दोनों का अंतर {amount(difference, 'hi')} है। पहली अवधि में {counts[0]} और दूसरी में {counts[1]} प्रविष्टियों की पुष्टि हुई। खाते में उनकी पुष्टि की तारीख दर्ज है।"
+            difference = rows[0][key] - rows[1][key]
+            if difference:
+                side = ("The first period", "पहली अवधि") if difference > 0 else ("The second period", "दूसरी अवधि")
+                details["en"] += f" {side[0]} was higher by {amount(abs(difference), 'en')}."
+                details["hi"] += f" {side[1]} में {amount(abs(difference), 'hi')} ज़्यादा दर्ज हैं।"
+            else:
+                details["en"] += " Both periods had the same total."
+                details["hi"] += " दोनों अवधियों की रकम बराबर थी।"
+    if explanation == "plain" and len(rows) == 1 and rows[0]["metric"] == "all":
+        row = rows[0]
+        details = {
+            "en": f"{row['issued']} pieces were given out. {row['accepted']} were accepted. Confirmed money earned was {amount(row['payable_paise'], 'en')}. Money received was {amount(row['received_paise'], 'en')}.",
+            "hi": f"{row['issued']} पीस मिले। {row['accepted']} पीस मंज़ूर हुए। कमाई {amount(row['payable_paise'], 'hi')} पक्की हुई। {amount(row['received_paise'], 'hi')} मिले।",
+        }
+        if row["start"] or row["end"] or row["missing_issue_date"]:
+            # Keep the exact reporting window and any limitations in the readback.
+            details = {lang: words(row, lang) for lang in ("en", "hi")}
+    money_reports = {"due", "accepted", "received", "payment_sources", "rework"}
     return batch_review.response(
         guide("Here’s what I found in the ledger.", "खाते में यह हिसाब मिला।", details=details),
-        history=rows, navigation="work",
+        history=rows, navigation="money" if actor.role == "worker" and all(row["metric"] in money_reports for row in rows) else "work",
     )

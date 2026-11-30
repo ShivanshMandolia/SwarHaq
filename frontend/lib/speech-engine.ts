@@ -54,6 +54,7 @@ export function createSpeechPlayer(
     privateDetails = false,
     report: (state: PlaybackState, source?: VoiceSource, reason?: string) => void = () => {},
     preferBuiltIn = false,
+    localOnly = privateDetails,
   ) {
     stop("replaced by another reply");
     reportFailure(null);
@@ -61,7 +62,7 @@ export function createSpeechPlayer(
       language
     ];
     if (!text) return;
-    if (!provider.hasVoice(language, privateDetails)) {
+    if (!provider.hasVoice(language, localOnly)) {
       if (privateDetails) reportFailure("privateVoice");
       report("voice unavailable");
       return;
@@ -71,7 +72,7 @@ export function createSpeechPlayer(
     setActive(true);
     try {
       await provider.speak(
-        { text, language, rate, localOnly: privateDetails, ...(preferBuiltIn && { preferBuiltIn }) },
+        { text, language, rate, localOnly, ...(preferBuiltIn && { preferBuiltIn }) },
         controller.signal,
         (source) => {
           if (active?.controller === controller) report("started", source);

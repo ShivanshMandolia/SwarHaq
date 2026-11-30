@@ -103,7 +103,7 @@ def test_provider_uses_structured_output_without_accepting_untrusted_fields(monk
         def generate_content(self, **kwargs):
             assert json.loads(kwargs["contents"]) == context
             assert kwargs["config"].response_mime_type == "application/json"
-            assert kwargs["config"].response_json_schema["required"] == ["tool"]
+            assert kwargs["config"].response_json_schema["required"] == ["tool", "detected_language"]
             return SimpleNamespace(text='{"tool":"issue","actor_id":"contractor-demo"}')
 
     monkeypatch.setattr(llm.genai, "Client", Client)

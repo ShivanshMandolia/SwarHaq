@@ -7,8 +7,8 @@ from sqlalchemy import select
 
 from .. import batch_review, batches, domain, evidence, evidence_analysis, settlement
 from ..guidance import QUESTIONS, GuidanceError, guide
-from ..models import User
-from . import client_commands, history
+from ..models import Batch, Event, User
+from . import assistance, client_commands, history
 from .intent import Proposal, allowed_tools
 
 RECORD_LIMIT = 12
@@ -35,6 +35,8 @@ CLIENT_ACTIONS = {
     "replay", "read_details", "language", "camera_open", "camera_capture",
     "camera_close", "photo_save", "whatsapp_prepare",
 }
+REPEATABLE_READS = {"query", "list_work", "history", "help", "balance", "timeline", "rejection_reason", "evidence_lookup", "discrepancies"}
+LOCAL_FIELDS = {"public_answer", "answer_section"}
 
 CLARIFICATIONS = {
     "history_date": ("Do you mean that date this month? You can also tell me the month and year.", "क्या आप इस महीने की उस तारीख की बात कर रहे हैं? महीना और साल भी बता सकते हैं।"),
@@ -148,6 +150,15 @@ def model_context(db, actor, turn, context, draft):
         "unfinished_tool": (saved.get("parked") or {}).get("pending", {}).get("tool"),
         "preferred_language": turn.reply_language,
         "previous_reports": saved.get("reports"),
+        "previous_answer_tool": (saved.get("previous_read") or {}).get("tool"),
+        "previous_answer_topic": (saved.get("previous_read") or {}).get("help_topic"),
+        "tour_choices": assistance.ROLE_SCREENS[actor.role],
+        "tour_remaining": saved.get("tour", []),
+        "tour_sections": {key: assistance.SCREENS[key][0] for key in assistance.ROLE_SCREENS[actor.role]},
+        "public_product_facts": {
+            key: wording[0] for key, wording in assistance.HELP.items()
+            if key != "issue" or actor.role == "worker"
+        },
         "selected_batch": selected.id if selected else None,
         "selected_photo": selected_photo,
         "authorized_recent_batches_newest_first": records,
@@ -157,6 +168,15 @@ def model_context(db, actor, turn, context, draft):
 
 def merge_followup(proposal, context):
     pending = memory(context).get("pending") or {}
+    if proposal.tool == "explain_previous":
+        previous = memory(context).get("previous_read") or {}
+        if previous.get("tool") in REPEATABLE_READS:
+            return Proposal.model_validate({
+                **previous,
+                "explanation": proposal.explanation or "plain",
+                "detected_language": proposal.detected_language,
+                "public_answer": proposal.public_answer,
+            })
     if pending.get("tool") == proposal.tool and not proposal.new_draft:
         return Proposal.model_validate({
             **pending,
@@ -177,7 +197,7 @@ def merge_followup(proposal, context):
 
 
 def pending_args(proposal):
-    return proposal.model_dump(mode="json", exclude_defaults=True, exclude_none=True, exclude={"question"})
+    return proposal.model_dump(mode="json", exclude_defaults=True, exclude_none=True, exclude={"question"} | LOCAL_FIELDS)
 
 
 def issue_fields(db, actor, proposal):
@@ -207,17 +227,19 @@ def issue_fields(db, actor, proposal):
 
 def handle(db, actor, context, turn, proposal):
     tool = proposal.tool
-    if tool == "help":
-        return batch_review.response(guide(*history.TOPICS[proposal.help_topic]))
     if tool == "end_session":
-        return batch_review.response(guide("Okay, I’ll stop listening now.", "ठीक है, अब मैं सुनना बंद करती हूँ।"), end_voice_session=True)
+        return batch_review.response(guide("Okay, I’ll stop listening now.", "ठीक है, अब मैं सुनना बंद करती हूँ।"), end_voice_session=True, _tour=[])
+    if tool in ("help", "guide_tour") and not proposal.question:
+        return assistance.read_help(actor, proposal, memory(context))
+    if tool == "explain_previous":
+        return batch_review.response(guide("What would you like me to explain?", "कौन सी बात समझाऊँ?"))
     selected = selected_batch(db, actor, turn, context)
     batch_id = proposal.batch_ref or (selected.id if selected else None)
     pending = pending_args(proposal)
     if proposal.question or tool == "clarify":
         return ask(proposal.question or "intent", pending if tool != "clarify" else None)
     if tool == "history":
-        return history.answer(db, actor, proposal.reports, proposal.compare) if proposal.reports else ask("history_metric", pending)
+        return history.answer(db, actor, proposal.reports, proposal.compare, proposal.explanation) if proposal.reports else ask("history_metric", pending)
     if tool == "cancel_request":
         return batch_review.response(guide(
             "To drop the current request, say cancel in a separate turn or use the cancel button.",
@@ -269,6 +291,16 @@ def handle(db, actor, context, turn, proposal):
         ]
         if len(matches) == 1:
             batch_id = matches[0]
+    if tool == "discrepancies" and not batch_id:
+        batches_with_returns = domain.scope_batches(
+            select(Batch.id).join(Event, Event.batch_id == Batch.id).where(Event.type == "return_confirmed"), actor,
+        )
+        batch_id = db.scalar(batches_with_returns.order_by(Event.created_at.desc(), Event.id).limit(1))
+        if not batch_id:
+            return batch_review.response(guide(
+                "I found no confirmed returns to check for a pattern yet.",
+                "दोहराव जाँचने के लिए अभी कोई पुष्टि वाली वापसी नहीं मिली।",
+            ))
     if not batch_id:
         return ask("batch", pending)
     pending["batch_ref"] = batch_id
@@ -298,7 +330,7 @@ def handle(db, actor, context, turn, proposal):
         panel = "settlement" if tool == "balance" else tool
         guidance = (
             settlement.receipt(db, actor, batch_id)["guidance"] if tool == "receipt"
-            else settlement.timeline_guidance(db, actor, row) if tool == "timeline"
+            else settlement.timeline_guidance(db, actor, row) if tool == "timeline" and not proposal.explanation
             else settlement.financial_guidance(row, panel)
         )
         return batch_review.response(guidance, batch=row, panel=panel)
@@ -323,8 +355,26 @@ def handle(db, actor, context, turn, proposal):
 
         photo = choose_evidence(db, actor, batch, str(proposal.piece))
     if tool == "evidence_lookup":
+        photos = [photo] if photo else evidence.visible(db, actor, batch)
+        if not photos:
+            guidance = guide("I found no photos available to you for this batch.", "इस बैच में आपको दिखने वाली कोई फ़ोटो नहीं मिली।")
+        else:
+            shared = sum(row.visibility == "shared" for row in photos)
+            acknowledged = sum(row.visibility == "acknowledged" for row in photos)
+            hidden = sum(row.visibility == "private" for row in photos)
+            parts = {
+                "en": f"I found {len(photos)} recorded photos. The contractor acknowledged {acknowledged}. {shared} are shared and waiting for acknowledgement.",
+                "hi": f"{len(photos)} फ़ोटो दर्ज मिलीं। ठेकेदार ने {acknowledged} की पुष्टि की है। {shared} साझा हैं और उनकी पुष्टि बाकी है।",
+            }
+            if hidden:
+                parts["en"] += f" {hidden} are still private."
+                parts["hi"] += f" {hidden} फ़ोटो अभी निजी हैं।"
+            title = ("I checked the photo acknowledgement.", "मैंने फ़ोटो की पुष्टि देखी।") if proposal.evidence_ack_status else (
+                "There’s a photo record for this work.", "इस काम की फ़ोटो दर्ज है।",
+            )
+            guidance = guide(*title, details=parts)
         return batch_review.response(
-            evidence.LOOKUP, batch=row, panel="evidence",
+            guidance, batch=row, panel="evidence",
             **({"evidence": evidence.view(photo)} if photo else {}),
         )
     if not photo:
@@ -337,6 +387,8 @@ def record_turn(context, turn, result, active, intent, proposal=None):
     guidance = result.get("guidance") or {}
     question = result.pop("_question", None)
     pending = result.pop("_pending", None)
+    tour = result.pop("_tour", saved.get("tour", []))
+    result.pop("_help_scope", None)
     if intent == "control":
         question = saved.get("question")
         pending = saved.get("pending")
@@ -367,6 +419,13 @@ def record_turn(context, turn, result, active, intent, proposal=None):
     if intent in ("resume", "cancel"):
         parked = None
     context.voice_context = {
+        "tour": tour,
+        "previous_read": (
+            {**proposal.model_dump(mode="json", exclude_defaults=True, exclude_none=True, exclude={"tour", "tour_step", "detected_language", "explanation"} | LOCAL_FIELDS),
+             **({"batch_ref": result["batch"]["id"]} if result.get("batch") else {})}
+            if proposal and proposal.tool in REPEATABLE_READS and not question and not proposal.tour and not proposal.tour_step
+            else saved.get("previous_read")
+        ),
         "language": (result.get("conversation") or {}).get("language") or saved.get("language"),
         "batch": (result.get("batch") or {}).get("id") or turn.selected_batch or saved.get("batch"),
         "question": question,
