@@ -1,12 +1,23 @@
 from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
-from .. import batch_review, batches, domain, settlement
+from .. import batch_review, batches, domain, evidence, evidence_analysis, settlement
 from ..models import Conversation, User
 from ..guidance import GuidanceError, amount, guide, navigation_guidance
 from .parser import parse, normalize
 from .llm import extract
-from . import settlement_commands
+from . import evidence_commands, settlement_commands
+
+
+REVIEW_MODULES = {
+    "settlement": settlement,
+    "evidence": evidence,
+    "review_draft": evidence_analysis,
+}
+
+
+def review_module(review):
+    return REVIEW_MODULES.get((review or {}).get("module"), batch_review)
 
 
 class State(TypedDict, total=False):
@@ -36,6 +47,9 @@ def load_context(state):
 
 def interpret(state):
     turn = state["runtime"]["turn"]
+    evidence_command = evidence_commands.parse_command(turn.text)
+    if evidence_command:
+        return {"parsed": evidence_command, "intent": "evidence", "fields": {}}
     command = settlement_commands.parse_command(turn.text)
     if command:
         return {"parsed": command, "intent": "settlement", "fields": {}}
@@ -155,7 +169,7 @@ def execute(state):
     decision = {"confirm": "yes", "deny": "no", "cancel": "cancel"}[state["intent"]]
     context = state["conversation"]
     if turn.review_id or context.batch_review:
-        module = settlement if (context.batch_review or {}).get("module") == "settlement" else batch_review
+        module = review_module(context.batch_review)
         return {
             "result": module.decide(
                 db, actor, context, turn.review_id, decision, turn.request_id
@@ -230,7 +244,20 @@ def review_batch(state):
 
 def settlement_turn(state):
     db, actor = (state["runtime"][key] for key in ("db", "actor"))
-    return {"result": settlement_commands.handle(db, actor, state["conversation"], state["parsed"])}
+    return {
+        "result": settlement_commands.handle(
+            db, actor, state["conversation"], state["parsed"]
+        )
+    }
+
+
+def evidence_turn(state):
+    db, actor = (state["runtime"][key] for key in ("db", "actor"))
+    return {
+        "result": evidence_commands.handle(
+            db, actor, state["conversation"], state["parsed"]
+        )
+    }
 
 
 def respond(state):
@@ -266,6 +293,7 @@ def route(state):
         "navigate": "navigate",
         "review_batch": "review_batch",
         "settlement": "settlement",
+        "evidence": "evidence",
     }.get(state["intent"], "respond")
 
 
@@ -284,6 +312,7 @@ for name, node in [
     ("navigate", navigate),
     ("review_batch", review_batch),
     ("settlement", settlement_turn),
+    ("evidence", evidence_turn),
     ("respond", respond),
 ]:
     workflow.add_node(name, node)
@@ -306,6 +335,7 @@ workflow.add_edge("query", "respond")
 workflow.add_edge("navigate", "respond")
 workflow.add_edge("review_batch", "respond")
 workflow.add_edge("settlement", "respond")
+workflow.add_edge("evidence", "respond")
 workflow.add_edge("respond", END)
 graph = workflow.compile()
 

@@ -28,6 +28,7 @@ import {
 import { useWorkflow } from "@/lib/workflow";
 import { SpeechMessage } from "@/components/speech-output";
 import { SettlementPanel } from "@/components/settlement-panel";
+import { EvidencePanel, conditions } from "@/components/evidence-panel";
 import {
   api,
   money,
@@ -50,12 +51,16 @@ export default function Home() {
     [password, setPassword] = useState("WorkerDemo123!");
   const [showNew, setShowNew] = useState(false);
   const [panel, setPanel] = useState("settlement");
+  const [evidenceRevision, setEvidenceRevision] = useState(0);
+  const [focusPhoto, setFocusPhoto] = useState("");
   const workflow = useWorkflow(
     user,
     refresh,
-    (batch, nextPanel) => {
+    (batch, nextPanel, evidenceId) => {
       setSelected(batch);
-      if (nextPanel) setPanel(nextPanel);
+      setPanel(nextPanel || "settlement");
+      setFocusPhoto(evidenceId || "");
+      setEvidenceRevision((current) => current + 1);
       setTab("work");
       setShowNew(false);
     },
@@ -71,6 +76,7 @@ export default function Home() {
   async function refresh() {
     const current = await api<Dashboard>("/dashboard");
     setData(current);
+    setEvidenceRevision((value) => value + 1);
     setSelected((previous) =>
       previous
         ? current.batches.find((b) => b.id === previous.id) || null
@@ -406,6 +412,9 @@ export default function Home() {
                   message={{ guidance: workflow.review.guidance, error: false }}
                 />
               )}
+              {workflow.review.findings?.map((item) => (
+                <p key={item.label}>{item.label} · {item.outcome} · {conditions[item.condition as keyof typeof conditions]}</p>
+              ))}
               <div className="action-row">
                 <Button
                   disabled={workflow.busy || !workflow.review.guidance.details}
@@ -508,7 +517,18 @@ export default function Home() {
                   represented.
                 </p>
               )}
-              <SettlementPanel key={selected.id} batch={selected} user={user} workflow={workflow} panel={panel} onPanel={setPanel} />
+              <div className="action-row">
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`balance ${selected.id}`)}>Returns and wages</Button>
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`evidence ${selected.id}`)}>Evidence</Button>
+                {worker && <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`capture evidence ${selected.id}`)}>Capture condition</Button>}
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`discrepancies ${selected.id}`)}>Discrepancies and rates</Button>
+              </div>
+              {["evidence", "capture", "discrepancies"].includes(panel) ? (
+                <EvidencePanel key={selected.id} batch={selected} user={user} workflow={workflow}
+                  panel={panel} revision={evidenceRevision} focusPhoto={focusPhoto} />
+              ) : (
+                <SettlementPanel key={selected.id} batch={selected} user={user} workflow={workflow} panel={panel} onPanel={setPanel} />
+              )}
               {!workflow.review && (
                 <BatchActions
                   batch={selected}
@@ -621,6 +641,7 @@ export default function Home() {
                           onClick={() => {
                             setSelected(b);
                             setPanel("settlement");
+                            setFocusPhoto("");
                             void workflow.guideScreen("batch");
                           }}
                         >

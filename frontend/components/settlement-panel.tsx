@@ -5,9 +5,11 @@ import { api, money, type Batch, type User } from "@/lib/api";
 import type { Guidance } from "@/lib/guidance";
 import type { Workflow } from "@/lib/workflow";
 import { Button } from "./ui/button";
+import { conditions } from "./evidence-panel";
 
 const outcomes = ["accepted", "rework", "rejected", "disputed"] as const;
 const labels = { accepted: "Accepted", rework: "Rework", rejected: "Rejected", disputed: "Disputed" };
+const findingsOutcomes = ["rejected", "disputed", "rework"] as const;
 const eventNames: Record<string, string> = {
   issue_recorded: "Batch issued", issue_shared: "Terms shared",
   issue_acknowledged: "Terms acknowledged", issue_declined: "Terms declined",
@@ -22,7 +24,10 @@ const eventNames: Record<string, string> = {
 };
 type Timeline = {
   pending: { kind: "return" | "payment"; payload: Record<string, number | string> } | null;
-  events: { type: string; at: string; details?: { en: string; hi: string }; reason?: string }[];
+  events: {
+    type: string; at: string; details?: { en: string; hi: string }; reason?: string;
+    findings?: { label: string; outcome: string; condition: keyof typeof conditions }[];
+  }[];
   guidance: Guidance;
 };
 type Receipt = { text: { en: string; hi: string }; guidance: Guidance };
@@ -71,7 +76,14 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const counts = Object.fromEntries(outcomes.map((key) => [key, Number(form.get(key))]));
-    void prepare("return", { ...counts, reason: form.get("reason") });
+    const findings = findingsOutcomes.flatMap((outcome) => {
+      const numbers = String(form.get(`${outcome}_pieces`) || "").trim();
+      return numbers ? numbers.split(/[,\s]+/).map((value) => ({
+        piece: /^[0-9]+$/.test(value) ? Number(value) : null,
+        outcome, condition: form.get(`${outcome}_condition`),
+      })) : [];
+    });
+    void prepare("return", { ...counts, reason: form.get("reason"), findings });
   }
 
   function submitPayment(event: FormEvent<HTMLFormElement>) {
@@ -133,6 +145,23 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
               ))}
             </div>
             <label>Reason for exceptions<input name="reason" maxLength={500} /></label>
+            <details>
+              <summary>Link return findings to piece labels</summary>
+              <p>Enter piece numbers separated by commas and choose their recorded condition.</p>
+              {findingsOutcomes.map((outcome) => (
+                <div className="detail-grid" key={outcome}>
+                  <label>{labels[outcome]} piece numbers
+                    <input name={`${outcome}_pieces`} placeholder="04, 09" />
+                  </label>
+                  <label>{labels[outcome]} condition
+                    <select name={`${outcome}_condition`} defaultValue="">
+                      <option value="">Choose a condition</option>
+                      {Object.entries(conditions).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+                    </select>
+                  </label>
+                </div>
+              ))}
+            </details>
             <Button type="submit" disabled={disabled}>Review return</Button>
           </form>
         ) : batch.balance_paise > 0 && (
@@ -145,7 +174,7 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
           </form>
         )
       )}
-      <div className="button-row">
+      <div className="action-row">
         <Button variant="outline" disabled={disabled} onClick={() => {
           if (panel === "timeline") onPanel("settlement");
           else void workflow.send(`why ${batch.id}`);
@@ -168,6 +197,7 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
                 <small> {new Date(event.at).toLocaleString()}</small>
                 {event.details && <p lang={language}>{event.details[language]}</p>}
                 {event.reason && <p>{event.reason}</p>}
+                {event.findings?.map((item) => <p key={item.label}>{item.label} · {item.outcome} · {conditions[item.condition]}</p>)}
               </li>
             ))}
           </ol>

@@ -39,13 +39,19 @@ export type Result = {
   guidance?: Guidance;
   navigation?: string;
   panel?: string;
-  review?: { id: string; guidance: Guidance; negative_label?: string } | null;
+  evidence?: { id: string };
+  review?: {
+    id: string;
+    guidance: Guidance;
+    negative_label?: string;
+    findings?: { label: string; outcome: string; condition: string }[];
+  } | null;
 };
 
 export function useWorkflow(
   user: User | null,
   refresh: () => Promise<void>,
-  onBatch: (batch: Batch, panel?: string) => void,
+  onBatch: (batch: Batch, panel?: string, evidenceId?: string) => void,
   onNavigate: (section: string) => void,
 ) {
   const speech = useSpeechGuidance(user?.id);
@@ -116,7 +122,7 @@ export function useWorkflow(
     if (result.review !== undefined) setReview(result.review);
     if (!announceResponse) return;
     if (result.navigation) onNavigate(result.navigation);
-    if (result.batch) onBatch(result.batch, result.panel);
+    if (result.batch) onBatch(result.batch, result.panel, result.evidence?.id);
     setParserFallback(
       result.interpretation === "AI unavailable; supported parser used",
     );

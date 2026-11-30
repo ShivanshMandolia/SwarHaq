@@ -17,7 +17,7 @@ def visible_batches(db, actor):
 def get_batch(db, actor, batch_id, lock=False):
     stmt = select(Batch).where(Batch.id == batch_id)
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     batch = db.scalar(stmt)
     if (
         not batch

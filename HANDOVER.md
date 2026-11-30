@@ -16,7 +16,7 @@ Next.js 16 / React 19 / TypeScript / Tailwind / local shadcn-style Button and Ra
 - `backend/app/batches.py`: sole write service for draft/issue/share/acknowledge operations.
 - `backend/app/domain.py`: authorized batch reads and central integer-paise projection.
 - `backend/app/agent/`: graph, bounded parser and optional untrusted LLM field extractor.
-- `backend/app/capabilities.py`: one registry. Phases 4–11 are Pending.
+- `backend/app/capabilities.py`: one registry. Phases 5–11 are Pending.
 - `db/`: migrations and idempotent fictional seed. `scripts/`: startup, smoke and intentional demo reset.
 
 ## Schema and migrations
@@ -77,26 +77,29 @@ Worker `worker@swarhaq.demo` / `WorkerDemo123!`; contractor `contractor@swarhaq.
 
 Use the exact commands in README.md. Docker: `docker compose up --build`, main app http://localhost:3000. Smoke: `python scripts/smoke.py`. PostgreSQL suite: `docker compose run --rm --no-deps -e TEST_DATABASE_URL=postgresql+psycopg://swarhaq_demo:local_demo_only@db:5432/swarhaq api python -m pytest -q`. Tests use isolated generated schemas and remove only those schemas. Fast local tests use a disposable SQLite file per test and skip PostgreSQL concurrency checks. Frontend: npm ci, npm run typecheck, npm run build.
 
-## Developer 2: Phases 3–4
+## Phase 3 and Phase 4 implementation
 
 Phase 3 is implemented in `settlement.py`, the original LangGraph workflow and the batch settlement panel. The API contracts are `POST /batches/{id}/settlement/prepare` with `thread_id`, `request_id`, `expected_version`, `action` and `fields`; `GET /batches/{id}/timeline`; and `GET /batches/{id}/receipt`. Confirm through a separate `/voice/turn` containing the review ID. One pending proposal per batch is enforced under its row lock. The immutable events establish wages and receipts. `scripts/e2e_phase3.py` checks the real HTTP workflow on the acknowledged A104 produced by the Phase 2 rehearsal. See README for command examples.
 
-1. Keep Phase 2 regression tests, privacy and no-key Docker startup passing. Add separate phase commits/tags.
-2. Phase 3: versioned return proposal with disjoint accepted/rework/disputed quantities, worker confirmation of undisputed work, full-return count conservation, one-batch payment proposal and separate worker receipt confirmation. Model entities/events in migration 003. Extend the central projection from confirmed events; never turn issue acknowledgement into payable wages.
-3. For A104 at 25 × ₹80: return 19 accepted, 4 rework, 2 disputed; confirmed payable ₹1,520. Only confirmed receipt adds ₹1,520 received. Rework ₹320 and disputed ₹160 remain separate. B205 is independent.
-4. Add the why-timeline and receipt preview/WhatsApp URL with explicit user send. Do not build rework closure or dispute resolution yet.
-5. Phase 4: private persistent file storage, piece labels A104/04 and /09, authorized evidence access, reported vs receipt timestamps, separate shared evidence acknowledgement, neutral linked discrepancy/pattern rules. Labels/photos do not decide fault. Formal resolution stays Pending · Phase 6.
-6. Extend graph tools through the same services, preserve exact snapshot consent and stable retry IDs, update capabilities and docs. Public production provisioning, offline recovery, sharing revocation and broader language coverage remain outside Phases 3–4 unless explicitly reassigned.
+Migration `004` follows `003` and adds `evidence` and `dispute_reviews`. Core modules are `evidence.py` and `evidence_analysis.py`. The same LangGraph supports capture navigation, photo lookup, label/share/acknowledge review, discrepancy queries and private review drafting.
+
+| Method | API | Contract |
+| --- | --- | --- |
+| GET | `/batches/{id}/evidence` | Role-filtered evidence, observations, rate history and private worker drafts |
+| POST | `/batches/{id}/evidence` | JSON with `request_id`, exact batch `expected_version`, `image_base64`, `condition`, optional `piece`, `notes`, `captured_at` with offset |
+| GET | `/batches/{id}/evidence/{photo_id}/photo` | Authorized JPEG bytes with no-store caching |
+| POST | `/batches/{id}/evidence/{photo_id}/prepare` | `thread_id`, `request_id`, exact photo `expected_version`, `action` (`label`, `share`, `acknowledge`) and optional `piece`. Confirm via `/voice/turn` and returned review ID |
+
+Return preparation accepts optional `findings` objects with `piece`, `outcome` and `condition`. The service rejects out-of-range or repeated pieces and findings beyond an outcome count. Photo uploads accept single-frame JPEG, PNG and WebP up to 5 MiB. The API strips metadata and stores a resized JPEG in `swarhaq_evidence`. Back up that volume alongside PostgreSQL. Upload saves the file before committing metadata, so an interrupted transaction may leave an unreferenced file.
+
+Possible discrepancy requires an exact piece and specific condition with both photo and label recorded before the active return proposal. Role filtering applies before comparisons that use photos. Rate history uses up to ten earlier shared acknowledged batches for the same parties and normalized item, excluding seeded examples. Repeated-reason observations require at least three of those batches with confirmed matching rejection reasons before the current proposal. Private drafts capture the reviewed observations and are visible to their owning worker. None of these evidence workflows writes financial events.
+
+## Next developer: Phases 5–6
+
+- Phase 5 adds partial returns and rework closure. Keep piece-level quantity conservation across cycles and derive payable amounts from confirmed events with integer paise. Preserve earlier evidence links and exact approvals.
+- Phase 6 adds dispute handling, reusing private drafts and explicit sharing. Require an authorized decision for any adjustment. Keep neutral pattern wording and independent confirmation of wage changes.
+- Reuse SpeechOutput and the same command textarea, typed forms and deterministic services. Verify Phase 1–4 regressions, no-key Docker startup and role privacy before declaring each phase complete.
 
 ## Git handover
 
-Local branch: `codex/phases-1-2`. Milestones: `phase-01` and `phase-02`. The user authorized pushing completed phases to origin. The repository was empty at initial inspection; no existing history was replaced.
-
-```sh
-git clone https://github.com/ShivanshMandolia/SwarHaq.git
-cd SwarHaq
-git switch -c codex/phases-3-4
-docker compose up --build
-```
-
-Start from the published default branch, inspect PROGRESS.md, then implement only Phases 3–4. Never force-push or commit `.env`, keys or real worker data.
+Local branch `codex/phases-3-4` extends the published Phase 2 tip. Ask before publishing Phases 3–4. Preserve remote history and keep `.env`, keys and real worker data out of Git.

@@ -48,4 +48,13 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - No-key production Compose build and migration from revision `002b`: passed. The HTTP rehearsal against the migrated database verified A104 at 25 × ₹80, with ₹1,520 payable, ₹320 rework and ₹160 disputed. The confirmed receipt brought outstanding wages to ₹0. Incorrect quantities, unauthorized action, duplicate confirmation and reference, and B205 isolation were checked.
 - PostgreSQL regression: 30 passed. SQLite regression: 28 passed, 2 PostgreSQL-only checks skipped. TypeScript, HTTP smoke and all five speech engine tests passed.
 
-## Phases 4–11 — Pending
+## Phase 4 — complete
+
+- Worker-controlled photos and handover notes, optional stable piece labels, versioned sharing, and independent contractor acknowledgement. Private images and drafts are filtered server-side. Compare earlier labelled conditions, rates and repeated rejection reasons. Evidence leaves the wage ledger unchanged.
+- Clean staged-source Compose build started all three services on port 3000 without `.env` or an API key. Alembic reported `004 (head)`. HTTP smoke and both the Phase 2 and Phase 4 scripts passed against this stack.
+- The MVP rehearsal issued A104, acknowledged terms, uploaded handover evidence for pieces 04 and 09, proposed the matching rejection, displayed both possible discrepancies, confirmed ₹1,520 payable, recorded a separate receipt, and showed ₹0 outstanding. It kept the ₹320 rework and ₹160 rejected values separate. The worker's full view and contractor's selectively shared view had the same confirmed ledger.
+- After full container recreation with both data volumes kept, the read-only rehearsal recovered the JPEG bytes, role permissions, discrepancy links, private draft and confirmed receipt.
+- PostgreSQL regression: 34 passed. SQLite regression: 32 passed, 2 PostgreSQL-only checks skipped. TypeScript, production Next.js, and all five speech-engine tests passed.
+- Two independent browser sign-ins verified the worker and contractor photo views, a fictional private file upload, a Hinglish command and Hindi text fallback, financial timeline, and the consent-gated `wa.me` URL with a receipt preview. The test stopped at the link. Real Wispr Flow dictation, audible playback in both languages and physical camera capture remain device checks. Gemini stayed disabled for the rehearsal.
+
+## Phases 5–11 — Pending

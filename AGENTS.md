@@ -1,6 +1,6 @@
 # SwarHaq developer instructions
 
-Implement only the phases assigned by the user. Current scope: Phases 1–2; next developer: Phases 3–4. Read PROJECT_SPEC.md, ROADMAP.md, PROGRESS.md and HANDOVER.md before changing the app.
+Implement only the phases assigned by the user. The current checkpoint ends at Phase 4. Begin Phases 5–6 only when the user assigns them. Read PROJECT_SPEC.md, ROADMAP.md, PROGRESS.md and HANDOVER.md before changing the app.
 
 - One authoritative PostgreSQL database. SQLAlchemy and Alembic; no hosted dependency for startup.
 - Keep `docker compose up --build` working without `.env` or secrets, on port 3000, with services web/api/db.
@@ -15,4 +15,4 @@ Implement only the phases assigned by the user. Current scope: Phases 1–2; nex
 - No real data or credentials in Git. Optional keys belong in ignored `.env` files.
 - Mark unbuilt features Pending with their phase in the centralized capability registry.
 - Test and record each phase before advancing, including voice commands, shared speech guidance, and typed or button paths. Separate phase commits and tags. Preserve remote history; never force-push.
-- The user has explicitly authorized pushing the completed Phases 1–2 to https://github.com/ShivanshMandolia/SwarHaq.git.
+- Ask before publishing Phases 3–4 to https://github.com/ShivanshMandolia/SwarHaq.git.

@@ -6,7 +6,7 @@ SwarHaq is a voice-first work and wage record for home-based garment workers. A 
 
 The idea is to connect each batch's terms to its later returns, acceptance and payments, so a worker can understand what was agreed, what is confirmed, and what is still unresolved. A private note is not proof of another person's agreement. Contractor acknowledgement is always a separate authenticated action.
 
-## This release: Phases 1–3
+## This release: Phases 1–4
 
 - Separate worker and contractor sign-in and dashboards, backed by one PostgreSQL database.
 - Batch details and a consistent breakdown of potential value, confirmed wages, received payments and outstanding balance.
@@ -20,7 +20,8 @@ The idea is to connect each batch's terms to its later returns, acceptance and p
 - Exact-quantity returns and worker approval of accepted work. The contractor proposes a single-batch payment and the worker confirms receipt separately.
 - Confirmed outstanding wages, rework and disputed amounts, a financial timeline and a reviewable WhatsApp receipt. Issuing or acknowledging a batch leaves earned wages at zero.
 
-Evidence and later phases are visibly Pending.
+- Worker-controlled handover photos, stable piece labels and separate acknowledgement of shared photos.
+- Possible discrepancy flags, comparisons with prior rates, repeated rejection-reason observations and private review drafts. Phases 5–11 are visibly Pending.
 
 ### Return and payment commands
 
@@ -36,7 +37,7 @@ Install Docker Desktop with its Linux engine running, then:
 docker compose up --build
 ```
 
-Open [localhost:3000](http://localhost:3000). No `.env`, hosted account, API key or installed dictation app is required. Services are `web`, `api` and `db`; database records persist in the `swarhaq_postgres` named volume. Startup waits for PostgreSQL, applies Alembic migrations and runs the idempotent fictional seed.
+Open [localhost:3000](http://localhost:3000). No `.env`, hosted account, API key or installed dictation app is required. Services are `web`, `api` and `db`. PostgreSQL records persist in the `swarhaq_postgres` named volume and authorized photos in the `swarhaq_evidence` named volume. Startup waits for PostgreSQL, applies Alembic migrations and runs the idempotent fictional seed.
 
 | Demo account | Email | Password |
 | --- | --- | --- |
@@ -84,6 +85,16 @@ See [PROJECT_SPEC.md](PROJECT_SPEC.md), [ROADMAP.md](ROADMAP.md), [PROGRESS.md](
 
 On an existing database use unused IDs. A104/B205 are intentionally not preseeded. In this release workers record received work; contractors review shared issue terms. Contractor-originated issue proposals are not implemented.
 
+### Continue through the Phase 4 MVP
+
+1. Use a fresh acknowledged A104. Before recording the return, send `capture evidence A104` as the worker. Choose Camera or Upload a photo, select Stain, enter piece 04 and a note, and save privately. Repeat for 09. The optional capture time is user-reported. The record time comes from the server.
+2. To share only piece 04, send `share evidence A104/04` and separately confirm. The contractor can send `acknowledge evidence A104/04` and independently confirm. Use `evidence A104/04` to open a photo. If more than one photo has a piece label, choose the photo on screen or use its ID.
+3. As contractor, send `return A104 accepted 19 rework 4 rejected 2 reason stains; pieces 04,09 rejected stain`. Submit the reviewed proposal with a separate confirmation. The return form also accepts piece numbers and conditions.
+4. As worker, send `discrepancies A104` to compare the return with the earlier labels. Open the linked photos, or send `draft dispute review A104/09` and confirm to save a private review draft. Labels indicate an association. The worker decides how to respond to the return through `review return A104`.
+5. Follow the payment commands above and then open `why A104` and `receipt A104`. The receipt preview lets you choose whether to open WhatsApp. Send the message inside WhatsApp.
+
+To correct a label, use the photo's form or send `label evidence A104 09 as 04` and review separately. A corrected version becomes private and can be shared again. Photos may be posted later for reference. A possible discrepancy requires both the photo and matching label to have been recorded before the return proposal. Repeated-reason observations require at least three prior comparable confirmed returns with the same reason. Photos and observations leave confirmed wages unchanged.
+
 ## Tests
 
 From the repository root, with Docker running:
@@ -113,7 +124,7 @@ npm run build
 node --experimental-strip-types --test tests/speech-engine.test.mjs
 ```
 
-The tests cover the no-key parser, Hindi and English guidance, private speech, actor scoping, missing fields, confirmations, corrections, stale approvals, duplicate requests, separate contractor decisions and optional-provider failure. Real Wispr Flow dictation and audible playback in both languages need a device with those voices. See [PROGRESS.md](PROGRESS.md) for recorded results.
+The tests cover the no-key parser, Hindi and English guidance, private speech, actor scoping, missing fields, exact approval, duplicate requests, ledger arithmetic, private photo access, and discrepancy and pattern rules. In an isolated clean demo stack, run `python scripts/e2e_phase2.py` followed by either `python scripts/e2e_phase3.py` or `python scripts/e2e_phase4.py`. Each path uses the same fresh A104. Run `python scripts/e2e_phase4.py --verify` after restarting the evidence stack to check the stored photos and wages. Real Wispr Flow dictation, physical camera capture and audible Hindi guidance require supported devices. See [PROGRESS.md](PROGRESS.md) for recorded results.
 
 ## Optional provider configuration
 
@@ -130,7 +141,7 @@ Obtain a key from that provider's own developer console; availability of a free 
 
 ## Stop, restart or reset
 
-`docker compose down` stops the stack and keeps the database volume. Run `docker compose up --build` again to resume with the same records. The demo seed does not overwrite or duplicate existing records.
+`docker compose down` stops the stack and keeps both data volumes. Run `docker compose up --build` again to resume with the same records. The demo seed preserves existing records.
 
 To deliberately delete **all local SwarHaq demo records** and start fresh on Windows, run `./scripts/reset-demo.ps1`; it asks for confirmation before removing this Compose project's volume. A clean clone in a different directory uses a separate default Compose project/volume.
 
