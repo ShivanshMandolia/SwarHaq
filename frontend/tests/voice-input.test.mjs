@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stripSpokenSend, wisprFlowDesktop } from "../lib/voice-input.ts";
+import { isReviewDecision, stripSpokenSend, wisprFlowDesktop } from "../lib/voice-input.ts";
 import { createSpeechPlayer } from "../lib/speech-engine.ts";
 
 test("a trusted insertion with an explicit terminal marker offers one turn", () => {
@@ -49,6 +49,15 @@ test("auto-send still excludes typing, synthetic and multiline input, and existi
   assert.equal(fromInsertion("show S001", "rate 80", true, true), null);
   assert.equal(fromPasteEdit("show S001", "", { inputType: "insertText", isTrusted: true, isComposing: false }, true), null);
   assert.equal(fromPasteEdit("show S001", "", { inputType: "insertFromPaste", isTrusted: true, isComposing: true }, true), null);
+});
+
+test("whole-turn decisions wait for Send while spoken corrections can continue", () => {
+  for (const decision of ["हाँ।", "Yes!", "नहीं, भेजो।", "cancel"]) {
+    assert.equal(isReviewDecision(decision), true, decision);
+  }
+  for (const correction of ["Nahi, 30 nahi 35 piece hain", "Set the deadline for Friday", ""]) {
+    assert.equal(isReviewDecision(correction), false, correction);
+  }
 });
 
 test("speech startup, completion and loss of a voice report distinct events", async () => {

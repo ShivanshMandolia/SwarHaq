@@ -50,6 +50,7 @@ export type Batch = {
   item: string;
   quantity: number;
   rate_paise: number;
+  issued_date?: string | null;
   due_date: string;
   material_notes: string;
   visibility: string;

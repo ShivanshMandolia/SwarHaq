@@ -12,6 +12,12 @@ export function stripSpokenSend(text: string) {
   return text.trim().replace(terminal, "").trim();
 }
 
+export function isReviewDecision(text: string) {
+  // Keep these whole-turn words in sync with the server's explicit decisions.
+  const bare = stripSpokenSend(text).replace(/^[ .!?।]+|[ .!?।]+$/g, "");
+  return /^(haan|han|yes|हाँ|हां|nahi|nahin|no|नहीं|नही|cancel|radd|रद्द)$/iu.test(bare);
+}
+
 function fromInsertion(text: string, current: string, trusted: boolean, autoSend = false) {
   if (!trusted || !text.trim() || /[\r\n]/.test(text)) return null;
   const value = text.trim();

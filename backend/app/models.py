@@ -47,6 +47,7 @@ class Batch(Base):
     item: Mapped[str] = mapped_column(String(120))
     quantity: Mapped[int] = mapped_column(Integer)
     rate_paise: Mapped[int] = mapped_column(Integer)
+    issued_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     due_date: Mapped[date] = mapped_column(Date)
     material_notes: Mapped[str] = mapped_column(String(1000), default="")
     visibility: Mapped[str] = mapped_column(String(16), default="private")
@@ -139,6 +140,8 @@ class Conversation(Base):
     batch_review: Mapped[dict | None] = mapped_column(
         JSON(none_as_null=True), nullable=True
     )
+
+    voice_context: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class RequestResult(Base):

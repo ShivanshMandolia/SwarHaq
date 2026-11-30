@@ -254,12 +254,12 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
               <div className="action-row">
                 {flag.evidence_ids.map((id, index) => (
                   <Button key={id} variant="outline" disabled={disabled}
-                    onClick={() => void workflow.send(`evidence ${batch.id} ${id}`)}>
+                    onClick={() => void workflow.runBatchAction({ tool: "evidence_lookup", batch_ref: batch.id, photo_id: id })}>
                     Open earlier photo {index + 1}
                   </Button>
                 ))}
                 {worker && !workflow.review && (
-                  <Button disabled={disabled} onClick={() => void workflow.send(`draft dispute review ${batch.id}/${flag.piece}`)}>
+                  <Button disabled={disabled} onClick={() => void workflow.runBatchAction({ tool: "private_review", batch_ref: batch.id, piece: flag.piece })}>
                     Review private draft
                   </Button>
                 )}
@@ -295,7 +295,7 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
           <button className="text-button" aria-expanded={opened === photo.id}
             onClick={() => {
               if (opened === photo.id) setOpened("");
-              else void workflow.send(`evidence ${batch.id} ${photo.id}`);
+              else void workflow.runBatchAction({ tool: "evidence_lookup", batch_ref: batch.id, photo_id: photo.id });
             }}>
             {photo.label || "Unlabelled photo"} · {conditions[photo.condition]}
           </button>

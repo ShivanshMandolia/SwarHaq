@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AudioLines,
   Check,
@@ -14,7 +14,7 @@ import { api, money, type Batch, type User } from "@/lib/api";
 import type { Draft, Fields, Workflow } from "@/lib/workflow";
 import type { Language, LocalizedText } from "@/lib/guidance";
 import { SpeechControls } from "./speech-output";
-import { autoSendDelay, stripSpokenSend, wisprFlowDesktop } from "@/lib/voice-input";
+import { autoSendDelay, isReviewDecision, stripSpokenSend, wisprFlowDesktop } from "@/lib/voice-input";
 
 const fieldCorrections: Record<string, LocalizedText> = {
   batch_id: {
@@ -80,6 +80,8 @@ function FieldsForm({
       material_notes: String(f.get("material_notes")),
       visibility: f.get("visibility") === "shared" ? "shared" : "private",
     };
+    const issuedDate = String(f.get("issued_date") || "");
+    if (issuedDate || initial.issued_date) fields.issued_date = issuedDate || null;
     if (f.get("batch_id"))
       fields.batch_id = String(f.get("batch_id")).toUpperCase();
     setError("");
@@ -161,6 +163,10 @@ function FieldsForm({
                 : ""
             }
           />
+        </label>
+        <label>
+          Issue date <span className="optional">optional</span>
+          <input name="issued_date" type="date" defaultValue={initial.issued_date ?? ""} />
         </label>
         <label>
           Due date
@@ -325,7 +331,7 @@ export function DraftReview({
           disabled={
             workflow.busy || draft.status !== "ready" || !!draft.missing.length
           }
-          onClick={() => workflow.send("haan")}
+          onClick={() => workflow.send("haan", "decision")}
         >
           <Check size={18} />
           {draft.fields.visibility === "shared"
@@ -341,7 +347,7 @@ export function DraftReview({
           disabled={workflow.busy}
           onClick={() => {
             setEditing(true);
-            if (draft.status === "ready") workflow.send("nahi");
+            if (draft.status === "ready") workflow.send("nahi", "decision");
           }}
         >
           {hi ? "नहीं, सुधार करें" : "No, make a correction"}
@@ -359,7 +365,7 @@ export function DraftReview({
         <Button
           variant="ghost"
           disabled={workflow.busy}
-          onClick={() => workflow.send("cancel")}
+          onClick={() => workflow.send("cancel", "decision")}
         >
           {hi ? "मसौदा रद्द करें" : "Cancel draft"}
         </Button>
@@ -487,15 +493,44 @@ export function Composer({
   const autoSendTimer = useRef<number | null>(null);
   const [voiceMode, setVoiceMode] = useState(false);
   const [choosingLanguage, setChoosingLanguage] = useState(false);
-  const [autoSend, setAutoSend] = useState(false);
+  const [autoSend, setAutoSend] = useState(true);
   const [pendingSend, setPendingSend] = useState(false);
   const { speech } = workflow;
   const hi = speech.language === "hi";
   const waiting = workflow.busy || workflow.clientBusy || !workflow.thread;
   const locked = voiceMode && (waiting || speech.speaking);
+  const status: Record<string, LocalizedText> = {
+    active: { en: "Gemini active", hi: "Gemini सक्रिय" },
+    configured: { en: "Gemini configured · awaiting first turn", hi: "Gemini कॉन्फ़िगर है · पहला संदेश बाकी" },
+    disabled: { en: "Gemini off · local commands", hi: "Gemini बंद है · स्थानीय कमांड" },
+    missing_key: { en: "Local commands · Gemini key missing", hi: "स्थानीय कमांड · Gemini कुंजी नहीं है" },
+    quota: { en: "Local commands · Gemini quota reached", hi: "स्थानीय कमांड · Gemini सीमा पूरी" },
+    timeout: { en: "Local commands · Gemini timed out", hi: "स्थानीय कमांड · Gemini ने समय पर जवाब नहीं दिया" },
+    invalid_response: { en: "Local commands · invalid Gemini response", hi: "स्थानीय कमांड · Gemini का जवाब अमान्य है" },
+    authentication: { en: "Local commands · Gemini authentication failed", hi: "स्थानीय कमांड · Gemini प्रमाणीकरण विफल" },
+    model_unavailable: { en: "Local commands · Gemini model unavailable", hi: "स्थानीय कमांड · Gemini मॉडल उपलब्ध नहीं है" },
+  };
+  const aiLabel = status[aiStatus]?.[speech.language] ??
+    (hi ? "स्थानीय कमांड · Gemini उपलब्ध नहीं है" : "Local commands · Gemini unavailable");
 
-  useEffect(() => {
-    if (voiceMode && !locked) field.current?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    if (!voiceMode || locked) return;
+    const restoreFocus = () => field.current?.focus({ preventScroll: true });
+    restoreFocus();
+    const frame = window.requestAnimationFrame(restoreFocus);
+    const refocusOnReturn = () => {
+      if (document.visibilityState === "visible" &&
+          !document.activeElement?.matches("input, textarea, select, [contenteditable=true]")) {
+        restoreFocus();
+      }
+    };
+    window.addEventListener("focus", refocusOnReturn);
+    document.addEventListener("visibilitychange", refocusOnReturn);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("focus", refocusOnReturn);
+      document.removeEventListener("visibilitychange", refocusOnReturn);
+    };
   }, [voiceMode, locked]);
 
   useEffect(() => {
@@ -517,7 +552,7 @@ export function Composer({
     if (voiceMode) {
       cancelAutoSend();
       setVoiceMode(false);
-      setAutoSend(false);
+      setAutoSend(true);
       speech.setTurnCue(false);
       speech.setVoiceMuted(true);
     } else {
@@ -529,6 +564,7 @@ export function Composer({
     speech.changeLanguage(language);
     setChoosingLanguage(false);
     setVoiceMode(true);
+    field.current?.focus({ preventScroll: true });
     speech.setTurnCue(true);
     speech.setVoiceMuted(false, { text: autoSend ? {
       en: "We’ll speak English. Use Wispr Flow after I finish. Your completed dictation will send automatically.",
@@ -541,6 +577,7 @@ export function Composer({
 
   function submitTurn(turn: string) {
     workflow.setCommand(turn);
+    if (isReviewDecision(turn)) return;
     if (!autoSend) {
       void workflow.send(turn);
       return;
@@ -551,7 +588,7 @@ export function Composer({
       setPendingSend(false);
       const target = field.current;
       if (target && document.activeElement === target && target.value === turn && workflow.acceptsVoiceTurn())
-        void workflow.send(turn);
+        void workflow.send(turn, "auto");
     }, autoSendDelay);
   }
   useEffect(() => {
@@ -589,7 +626,7 @@ export function Composer({
             ? (hi ? "बातचीत खत्म करें" : "End voice conversation")
             : (hi ? "आवाज़ में बातचीत शुरू करें" : "Start voice conversation")}
         </Button>
-        <span>{aiStatus}</span>
+        <span aria-live="polite">{aiLabel}</span>
       </div>
       {choosingLanguage && (
         <fieldset id="voice-language-start" className="voice-language-start"
@@ -608,9 +645,14 @@ export function Composer({
           </label>
           <p id="voice-auto-send-note" lang={speech.language}>
             {hi
-              ? "Wispr Flow तैयार कमांड पेस्ट करता है। अपने आप भेजना चालू हो तो केवल वही पेस्ट करें जो आप भेजना चाहते हैं।"
-              : "Wispr Flow inserts the transcript as a paste. With auto-send on, only paste what you mean to send."}
+              ? "अपने आप भेजना चालू हो तो Wispr Flow की पूरी पंक्ति भेजी जाएगी। सहेजने के लिए अलग से पुष्टि करें।"
+              : "With auto-send on, completed Wispr Flow pastes are sent for the whole conversation."}
           </p>
+          <label lang={speech.language}>
+            <input type="checkbox" checked={speech.autoDetails}
+              onChange={(event) => speech.changeAutoDetails(event.target.checked)} />
+            {hi ? " इस सत्र में निजी विवरण भी अपने आप बोलें" : " Automatically read private details aloud in this session"}
+          </label>
           <div className="voice-language-choices">
             <Button ref={hi ? undefined : languageChoice} type="button" lang="en" onClick={() => startVoice("en")}>
               English
@@ -627,7 +669,9 @@ export function Composer({
             ? (hi ? "कमांड पर काम हो रहा है…" : "Working on your turn…")
             : speech.speaking
               ? (hi ? "मार्गदर्शन सुनें, फिर बोलें।" : "Agent speaking. Wait before dictating.")
-              : (hi ? "अब आपकी बारी है। Wispr Flow शॉर्टकट से बोलें।" : "Your turn. Use your Wispr Flow shortcut.")}
+              : isReviewDecision(workflow.command)
+                ? (hi ? "यह फैसला भेजने के लिए भेजें दबाइए।" : "Press Send to submit this decision.")
+                : (hi ? "अब आपकी बारी है। Wispr Flow शॉर्टकट से बोलें।" : "Your turn. Use your Wispr Flow shortcut.")}
         </p>
       )}
       <form
@@ -649,7 +693,6 @@ export function Composer({
             ref={field}
             rows={2}
             maxLength={2000}
-            readOnly={locked}
             aria-describedby="voice-command-help"
             placeholder={
               hi
@@ -728,7 +771,7 @@ export function Composer({
       <p id="voice-command-help" lang={speech.language}>
         {voiceMode
           ? autoSend
-            ? (hi ? "Wispr Flow में बोलना खत्म करें। पुष्टि अलग से बोलें।" : "Finish dictation in Wispr Flow. Confirm in a separate turn.")
+            ? (hi ? "Wispr Flow में बोलना खत्म करें। सहेजने के लिए पुष्टि का बटन दबाएं।" : "Finish dictation in Wispr Flow. Use the confirmation button to save.")
             : (hi ? "Wispr Flow से बोलें और भेजें दबाएं। पुष्टि अलग से दें।" : "Dictate with Wispr Flow, then press Send. Confirm in a separate turn.")
           : (hi ? "Wispr Flow से बोलें या टाइप करें। पूरा लिखा हुआ जाँचें, फिर भेजें दबाएं।"
                 : "Dictate with Wispr Flow or type. Review the complete text, then press Send.")}

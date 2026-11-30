@@ -49,6 +49,7 @@ export function useSpeechGuidance(
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const speechActive = useRef(false);
   const voiceTurnCue = useRef(false);
+  const voicePreferenceSet = useRef(false);
   const diagnosticsOn = useRef(false);
   const sequence = useRef(0);
   diagnosticsOn.current = diagnosticsEnabled;
@@ -132,6 +133,7 @@ export function useSpeechGuidance(
     setAutoDetails(false);
     setDiagnostics([]);
     voiceTurnCue.current = false;
+    voicePreferenceSet.current = false;
     interrupted.current = false;
   }, [actorId, clear]);
 
@@ -155,29 +157,37 @@ export function useSpeechGuidance(
     else {
       const source = privateDetails ? guidance.details : guidance.text;
       const suffix = language === "hi" ? " अब आपकी बारी है।" : " Your turn now.";
-      const playback = voiceTurnCue.current && source
-        ? { ...guidance, [privateDetails ? "details" : "text"]: { ...source, [language]: source[language] + suffix } }
+      const spoken = language === "hi"
+        ? source?.[language].replace(/[?？]+/g, "।").replace(/:\s+/g, "। ")
+        : source?.[language];
+      const playback = source && spoken
+        ? { ...guidance, [privateDetails ? "details" : "text"]: {
+          ...source, [language]: spoken + (voiceTurnCue.current ? suffix : ""),
+        } }
         : guidance;
       void player.current.play(playback, language, rate, privateDetails, report, builtIn || preferBuiltIn);
     }
   }, []);
 
-  const announce = useCallback(
-    (guidance: Guidance, error = false) => {
-      latest.current = guidance;
-      setMessage({ guidance, error });
-      if (settings.current.autoDetails && guidance.details &&
-          providerRef.current?.hasVoice(settings.current.language, true)) {
-        play({ ...guidance, details: {
-          en: `${guidance.text.en} ${guidance.details.en}`,
-          hi: `${guidance.text.hi} ${guidance.details.hi}`,
-        } }, true, interrupted.current);
-        return;
-      }
-      play(guidance, false, interrupted.current);
-    },
-    [play],
-  );
+  const playReply = useCallback((guidance: Guidance, suppressed = false) => {
+    const { autoDetails, language } = settings.current;
+    const details = guidance.details;
+    if (autoDetails && details?.[language] && providerRef.current?.hasVoice(language, true)) {
+      const instruction = guidance.text[language];
+      const reply = details[language].includes(instruction)
+        ? details[language]
+        : `${details[language]} ${instruction}`;
+      play({ ...guidance, details: { ...details, [language]: reply } }, true, suppressed);
+      return;
+    }
+    play(guidance, false, suppressed);
+  }, [play]);
+
+  const announce = useCallback((guidance: Guidance, error = false) => {
+    latest.current = guidance;
+    setMessage({ guidance, error });
+    playReply(guidance, interrupted.current);
+  }, [playReply]);
 
   function interrupt(reason = "Stop pressed") {
     interrupted.current = true;
@@ -207,6 +217,7 @@ export function useSpeechGuidance(
   }
 
   function setVoiceMuted(value: boolean, prompt?: Guidance) {
+    voicePreferenceSet.current = true;
     if (settings.current.muted === value && !prompt) return;
     settings.current.muted = value;
     setMuted(value);
@@ -215,17 +226,26 @@ export function useSpeechGuidance(
       providerRef.current?.prepare?.();
       interrupted.current = false;
       if (prompt) announce(prompt);
-      else play(latest.current ?? { text: enabled });
+      else playReply(latest.current ?? { text: enabled });
     }
+  }
+
+  function prepareForTurn() {
+    if (voicePreferenceSet.current) return;
+    voicePreferenceSet.current = true;
+    settings.current.muted = false;
+    providerRef.current?.prepare?.();
+    setMuted(false);
   }
 
   function replay() {
     if (!latest.current) return false;
-    play(latest.current);
+    playReply(latest.current);
     return true;
   }
 
   function testVoice() {
+    voicePreferenceSet.current = true;
     providerRef.current?.prepare?.();
     interrupted.current = false;
     settings.current.muted = false;
@@ -274,6 +294,7 @@ export function useSpeechGuidance(
     changeAutoDetails,
     testVoice,
     setVoiceMuted,
+    prepareForTurn,
     toggleMute: () => setVoiceMuted(!settings.current.muted),
     interrupt,
     allowNext,
