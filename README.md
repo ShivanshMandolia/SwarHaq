@@ -48,11 +48,13 @@ Use separate browser profiles for simultaneous roles. All names, records and cre
 
 ## Voice and optional AI
 
-1. Sign in and select **Start voice conversation**. Tick **Automatically send finished dictation** if you want hands-free submission, then choose **English** or **हिन्दी**.
+1. Sign in, select **Start voice conversation**, and choose **English** or **हिन्दी**. Clear **Automatically send finished dictation** if you prefer manual Send.
 2. Wait for **Your turn**, then use your configured Wispr Flow Desktop shortcut or controls. Say `show S001` and finish dictation in Wispr Flow. With auto-send enabled, SwarHaq sends the single-line transcript after a short cancellation window.
 3. Confirm separately with `haan`, `nahi` or `cancel`. The selected reply language stays in effect. SwarHaq restores focus after each reply.
 
-The browser sees Wispr Flow's insertion as a paste. While auto-send is on, only paste text you mean to send. Press Escape, edit the transcript, or select **Cancel auto-send** to keep it in the field. Typing remains manual. Use **Send** if auto-send is off or the browser inserts the text in a different way. The optional `bhejo` marker still works in voice mode.
+When Wispr Flow delivers completed dictation as a native single-line paste, SwarHaq sends it after a short cancellation window and focuses the field again after each spoken reply. Press Escape, edit the transcript, or select **Cancel auto-send** to keep the text in the field. Use **Send** for ordinary typing or if your Wispr Flow setup inserts text differently. The optional `bhejo` marker still works in voice mode.
+
+Keep dictating when a draft or review is ready. To approve it, use its confirmation button, or dictate a separate `haan` and press **Send**. Select **End voice conversation** when you are finished. Enable automatic private readback at setup or in **Voice options** to hear draft details and wage amounts in the current session.
 
 Choose **English** or **हिन्दी**, or say `language Hindi`. Language and speed are remembered on this device. Use **Test voice** to enable audio and play a built-in sample in the selected language. SwarHaq usually tries browser speech first and switches to the built-in voice if the browser has no matching voice or reports a playback failure. If Test voice works but normal replies stay silent, select **Voice options → Voice source → Built-in voice**. Playback status appears next to the controls. Check the tab mute setting and your device's audio output if completed playback is silent.
 
@@ -60,7 +62,7 @@ Say `replay` or press **Replay** for the last general response. **Stop** interru
 
 For camera capture, say `open camera A104`, grant browser permission, and wait for the preview. Say `take photo`, then `save photo piece 04 condition stain`. A file upload and the manual capture form are available. To share a receipt, say `receipt A104`, review the preview, then say `prepare WhatsApp A104`. Open WhatsApp, choose the recipient and send it yourself.
 
-No-key commands are documented in [docs/COMMANDS.md](docs/COMMANDS.md). An optional OpenAI-compatible provider may improve field extraction. Set secrets only in your local ignored `.env` after choosing a provider; never put real keys in Git or chat. The supported parser remains available without a key.
+Gemini handles natural-language conversation when configured. See [docs/COMMANDS.md](docs/COMMANDS.md) for the built-in commands available without a key.
 
 ## Architecture
 
@@ -134,18 +136,21 @@ node --experimental-strip-types --test tests/speech-engine.test.mjs tests/speech
 
 The tests cover the no-key parser, Hindi and English guidance, private speech, actor scoping, missing fields, exact approval, duplicate requests, ledger arithmetic, private photo access, and discrepancy and pattern rules. In an isolated clean demo stack, run `python scripts/e2e_phase2.py` followed by either `python scripts/e2e_phase3.py` or `python scripts/e2e_phase4.py`. Each path uses the same fresh A104. Run `python scripts/e2e_phase4.py --verify` after restarting the evidence stack to check the stored photos and wages. Real Wispr Flow dictation, physical camera capture and audible Hindi guidance require supported devices. See [PROGRESS.md](PROGRESS.md) for recorded results.
 
-## Optional provider configuration
+## Optional Gemini configuration
 
-No provider account is needed. After choosing a provider and model, copy `.env.example` to `.env` locally and edit these values yourself:
+Docker starts without a key and uses the deterministic command fallback. To enable Gemini, copy `.env.example` to the Git-ignored `.env` in the **SwarHaq** repository and set:
 
 ```dotenv
 AI_MODE=auto
-LLM_API_KEY=
-LLM_BASE_URL=https://YOUR-PROVIDER-HOST/v1
-LLM_MODEL=YOUR-MODEL-NAME
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.1-flash-lite
 ```
 
-Obtain a key from the provider's developer console. The adapter expects an HTTPS OpenAI-compatible Chat Completions endpoint with JSON output. Restart the API with `docker compose up -d --force-recreate api`. Use `AI_MODE=disabled` to prevent provider calls. Optional extraction sends the submitted transcript and, when a clarification is pending, the field being asked for. Draft contents and ledger records stay in SwarHaq. If the provider cannot extract an answer, the agent keeps the draft and asks for the missing field.
+Restart the API with `docker compose up -d --build api`. Sign in and submit a fictional natural-language turn. The composer and `GET /api/capabilities` show **Gemini active** after the backend accepts a validated response. The turn response also reports `ai_status: active`. Missing configuration, timeouts, quota, authentication and invalid responses are visible as fallback states. Set `AI_MODE=disabled` for local commands only.
+
+Gemini interprets submitted text using recent conversation turns, the last question, the active draft, and a bounded set of authorized record references. The application resolves rates from stored terms, derives balances and checks exact approvals locally. The provider receives no photo files, authentication tokens, or saved ledger balances. Use fictional data with Google's unpaid service. [Gemini API data terms](https://ai.google.dev/gemini-api/terms)
+
+SwarHaq has its own Git history. Run Git commands inside `SwarHaq` or use `git -C SwarHaq …` from the parent workspace. Preserve `SwarHaq/.git`.
 
 ## Stop, restart or reset
 

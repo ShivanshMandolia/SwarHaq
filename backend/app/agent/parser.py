@@ -83,16 +83,24 @@ def normalize(text):
     return text.strip()
 
 
+def explicit_decision(text):
+    bare = text.strip().strip(" .!?।").casefold()
+    if bare in ("haan", "han", "yes", "हाँ", "हां"):
+        return "confirm"
+    if bare in ("nahi", "nahin", "no", "नहीं", "नही"):
+        return "deny"
+    if bare in ("cancel", "radd", "रद्द"):
+        return "cancel"
+    return None
+
+
 def parse(text, missing=None, today=None):
     original, text = text, normalize(text)
     today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
     bare = text.strip(" .!?।")
-    if bare in ["haan", "han", "yes", "हाँ", "हां"]:
-        return {"intent": "confirm", "fields": {}}
-    if bare in ["nahi", "nahin", "no", "नहीं", "नही"]:
-        return {"intent": "deny", "fields": {}}
-    if bare in ["cancel", "radd", "रद्द"]:
-        return {"intent": "cancel", "fields": {}}
+    decision = explicit_decision(original)
+    if decision:
+        return {"intent": decision, "fields": {}}
     for section, commands in NAVIGATION_COMMANDS.items():
         if bare in commands:
             return {"intent": "navigate", "section": section, "fields": {}}
@@ -145,6 +153,8 @@ def parse(text, missing=None, today=None):
         text,
     )
     ref = direct_batch or re.search(r"\b([a-z][a-z0-9-]*\d[a-z0-9-]*)\b", text)
+    if ref and re.search(r"\bsummary\b|सारांश", text):
+        query = True
     if query:
         return {
             "intent": "query",

@@ -1,12 +1,12 @@
+import re
 from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
-from sqlalchemy import select
 from .. import batch_review, batches, domain, evidence, evidence_analysis, settlement
-from ..models import Conversation, User
+from ..models import Conversation
 from ..guidance import GuidanceError, amount, guide, navigation_guidance
-from .parser import parse, normalize
-from .llm import extract
-from . import client_commands, evidence_commands, settlement_commands
+from .parser import explicit_decision, parse, normalize
+from . import client_commands, conversation, evidence_commands, llm, settlement_commands
+from .intent import Proposal, allowed_tools
 
 
 REVIEW_MODULES = {
@@ -28,8 +28,10 @@ class State(TypedDict, total=False):
     fields: dict
     parsed: dict
     missing: list[str]
-    ai_unavailable: bool
-    contractor_name: str | None
+    provider_status: str
+    proposal: Proposal
+    new_draft: bool
+    question: str | None
     result: dict
 
 
@@ -46,74 +48,102 @@ def load_context(state):
 
 
 def interpret(state):
-    turn = state["runtime"]["turn"]
-    client_command = client_commands.parse_command(turn.text)
-    if client_command:
-        return {"parsed": client_command, "intent": "client_command", "fields": {}}
-    evidence_command = evidence_commands.parse_command(turn.text)
-    if evidence_command:
-        return {"parsed": evidence_command, "intent": "evidence", "fields": {}}
-    command = settlement_commands.parse_command(turn.text)
-    if command:
-        return {"parsed": command, "intent": "settlement", "fields": {}}
-    active = state.get("active")
-    missing = (
-        batches.draft_view(state["runtime"]["db"], active)["missing"] if active else []
-    )
-    awaiting = missing[0] if missing else None
-    parsed = parse(turn.text, awaiting)
-    # Approval is lexical and explicit; model output can propose fields only.
-    extra, unavailable = (None, False)
-    if parsed["intent"] in ["unknown", "issue"] and awaiting not in parsed["fields"]:
-        if awaiting and not parsed["fields"]:
-            extra, unavailable = extract(turn.text, awaiting=awaiting)
-            if extra:
-                extra = {
-                    "fields": {
-                        key: value
-                        for key, value in extra["fields"].items()
-                        if key == awaiting
-                    },
-                    "contractor_name": (
-                        extra.get("contractor_name")
-                        if awaiting == "contractor_id"
-                        else None
-                    ),
+    db, actor, turn = (state["runtime"][k] for k in ("db", "actor", "turn"))
+    context, active = state["conversation"], state.get("active")
+    if turn.batch_control:
+        proposal = Proposal.model_validate(turn.batch_control.model_dump())
+        if proposal.tool not in allowed_tools(actor.role):
+            raise GuidanceError(403, "That action isn't available for your account.", "यह काम आपके खाते से नहीं हो सकता।")
+        return {"parsed": {}, "intent": "proposal", "proposal": proposal, "provider_status": "explicit"}
+    decision = explicit_decision(turn.text)
+    if decision:
+        return {"parsed": {}, "intent": decision, "fields": {}, "provider_status": "explicit"}
+
+    config = llm.configuration()
+    if config == "configured":
+        proposal, status = llm.interpret(conversation.model_context(db, actor, turn, context, active))
+        if proposal:
+            proposal = conversation.merge_followup(proposal, context)
+            if (
+                proposal.tool in ("query", "balance", "timeline", "receipt")
+                and not proposal.batch_ref
+                and proposal.question in (None, "batch")
+            ):
+                # Recover one literal ID for the normal authorized read path.
+                references = set(re.findall(r"\b[A-Z][A-Z0-9-]*\d[A-Z0-9-]*\b", turn.text.upper()))
+                if len(references) == 1 and len(batch_ref := references.pop()) <= 32:
+                    proposal = proposal.model_copy(update={"batch_ref": batch_ref, "question": None})
+            if proposal.tool not in allowed_tools(actor.role):
+                return {
+                    "intent": "unknown", "parsed": {}, "provider_status": status,
+                    "result": batch_review.response(guide(
+                        "That action isn't available for your account. What would you like to check?",
+                        "यह काम आपके खाते से नहीं हो सकता। आप क्या देखना चाहेंगे?",
+                    )),
                 }
-        else:
-            extra, unavailable = extract(turn.text)
-    fields = {**(extra["fields"] if extra else {}), **parsed["fields"]}
+            intent = {
+                "issue": "issue", "query": "query", "list_work": "query", "navigate": "navigate",
+                "replay": "control", "read_details": "control", "language": "control",
+            }.get(proposal.tool, "proposal")
+            section = "work" if proposal.tool == "list_work" else proposal.section
+            if proposal.question and intent != "issue":
+                intent = "proposal"
+            return {
+                "parsed": {"section": section, "batch_ref": proposal.batch_ref, "contractor": proposal.contractor},
+                "intent": intent,
+                "proposal": proposal,
+                "provider_status": status,
+                "new_draft": proposal.new_draft,
+            }
+    else:
+        status = config
+    return {**fallback(state), "provider_status": status}
+
+
+def fallback(state):
+    turn = state["runtime"]["turn"]
+    for module, intent in (
+        (client_commands, "client_command"),
+        (evidence_commands, "evidence"),
+        (settlement_commands, "settlement"),
+    ):
+        command = module.parse_command(turn.text)
+        if command:
+            if intent == "client_command" and command["type"] in ("replay", "read_details", "language"):
+                intent = "control"
+            return {"parsed": command, "intent": intent, "fields": {}}
+    active = state.get("active")
+    missing = batches.draft_view(state["runtime"]["db"], active)["missing"] if active else []
+    parsed = parse(turn.text, missing[0] if missing else None)
+    # Only a whole-turn explicit decision may ever enter the approval path.
     intent = parsed["intent"]
-    if fields and intent == "unknown":
-        intent = "issue"
+    if intent in ("confirm", "deny", "cancel"):
+        intent = "unknown"
     return {
         "parsed": parsed,
         "intent": intent,
-        "fields": fields,
-        "ai_unavailable": unavailable,
-        "contractor_name": extra.get("contractor_name") if extra else None,
+        "fields": parsed["fields"],
+        "new_draft": normalize(turn.text).startswith(("new batch", "another batch", "naya batch", "dusra bundle")),
     }
 
 
 def resolve_references(state):
-    db, actor, turn = (state["runtime"][k] for k in ["db", "actor", "turn"])
-    if state["intent"] not in ["issue", "unknown"]:
+    db, actor, turn = (state["runtime"][k] for k in ("db", "actor", "turn"))
+    if state["intent"] not in ("issue", "unknown") or state.get("result"):
         return {}
+    proposal = state.get("proposal")
+    if proposal:
+        fields, question = conversation.issue_fields(db, actor, proposal)
+        return {"fields": fields, "question": question}
     fields = dict(state["fields"])
     text = normalize(turn.text)
-    if "contractor_id" not in fields:
-        name = state.get("contractor_name")
-        matches = [
-            u
-            for u in db.scalars(select(User).where(User.role == "contractor"))
-            if (
-                u.name.lower() in text
-                or (u.name == "Aslam" and any(n in text for n in ["अस्लम", "असलम"]))
-                or (name and u.name.casefold() == name.casefold())
-            )
-        ]
-        if len(matches) == 1:
-            fields["contractor_id"] = matches[0].id
+    matches = [
+        u for u in conversation.list_parties(db)
+        if u.name.lower() in text
+        or (u.name == "Aslam" and any(n in text for n in ("अस्लम", "असलम")))
+    ]
+    if len(matches) == 1:
+        fields["contractor_id"] = matches[0].id
     return {"fields": fields, "intent": "issue" if fields else state["intent"]}
 
 
@@ -122,10 +152,9 @@ def extract_fields(state):
     if state["intent"] != "issue":
         return {}
     active = state.get("active")
-    is_new = normalize(turn.text).startswith(
-        ("new batch", "another batch", "naya batch", "dusra bundle")
-    )
-    if active and not is_new:
+    if not state["fields"] and state.get("question"):
+        return {}
+    if active and not state.get("new_draft"):
         if turn.draft_id != active.id or turn.expected_version is None:
             raise GuidanceError(
                 409,
@@ -137,9 +166,12 @@ def extract_fields(state):
         )
     else:
         if active:
-            # Starting another batch explicitly abandons the uncommitted proposal.
-            active.status = "cancelled"
-            active.version += 1
+            if turn.draft_id != active.id or turn.expected_version is None:
+                raise GuidanceError(
+                    409, "Load the current draft before starting another.",
+                    "दूसरा मसौदा शुरू करने से पहले मौजूदा मसौदा खोलें।",
+                )
+            batches.decide_draft(db, actor, active.id, turn.expected_version, "cancel", turn.request_id)
         draft = batches.create_draft(db, actor, state["fields"])
         state["conversation"].draft_id = draft.id
     state["conversation"].batch_review = None
@@ -147,7 +179,7 @@ def extract_fields(state):
 
 
 def validate(state):
-    if state["intent"] == "issue":
+    if state["intent"] == "issue" and state.get("active"):
         return {
             "missing": batches.draft_view(state["runtime"]["db"], state["active"])[
                 "missing"
@@ -157,6 +189,8 @@ def validate(state):
 
 
 def clarify(state):
+    if state.get("question"):
+        return {"result": conversation.ask(state["question"], conversation.pending_args(state["proposal"]))}
     return readback(state)
 
 
@@ -166,21 +200,49 @@ def readback(state):
 
 
 def wait_confirmation(state):
-    if state["intent"] in ["confirm", "deny", "cancel"]:
-        turn, active = state["runtime"]["turn"], state.get("active")
-        if turn.review_id or state["conversation"].batch_review:
-            return {}
-        if (
-            not active
-            or not turn.draft_id
-            or turn.draft_id != active.id
-            or turn.expected_version is None
-        ):
-            raise GuidanceError(
-                409,
-                "There is no matching draft to confirm. Review a draft first.",
-                "पुष्टि के लिए यह मसौदा नहीं मिला। पहले मौजूदा मसौदा जाँचें।",
-            )
+    if state["intent"] not in ("confirm", "deny", "cancel"):
+        return {}
+    turn, active = state["runtime"]["turn"], state.get("active")
+    context = state["conversation"]
+    saved = conversation.memory(context)
+    current_review = (context.batch_review or {}).get("id")
+    draft_match = active and turn.draft_id == active.id and turn.expected_version is not None
+    if draft_match and not current_review and not turn.auto_submitted and turn.expected_version != active.version:
+        batches.get_draft(state["runtime"]["db"], state["runtime"]["actor"], active.id, turn.expected_version)
+    if saved.get("pending") and state["intent"] == "cancel" and not turn.explicit_decision and not turn.auto_submitted:
+        return {
+            "intent": "unknown",
+            "result": batch_review.response(guide(
+                "Okay, I dropped that request. What would you like to do next?",
+                "ठीक है, वह अनुरोध छोड़ दिया। अब आप क्या करना चाहेंगे?",
+            )),
+        }
+    bare_answer = not turn.explicit_decision and state["intent"] in ("confirm", "deny")
+    if current_review:
+        clarification_open = saved.get("blocked_review") == current_review
+    elif active:
+        clarification_open = draft_match and active.status != "paused" and saved.get("blocked_draft") == [active.id, active.version]
+    else:
+        clarification_open = bool(saved.get("question"))
+    if turn.auto_submitted or (bare_answer and clarification_open):
+        guidance = saved.get("question")
+        if guidance:
+            result = batch_review.response(guide(guidance["en"], guidance["hi"]))
+        else:
+            result = batch_review.response(guide(
+                "When you're ready, review the details and use the separate confirmation.",
+                "तैयार होने पर विवरण जाँचें और अलग से पुष्टि करें।",
+            ))
+        return {"intent": "control", "result": result}
+    if not (turn.review_id or current_review or draft_match):
+        raise GuidanceError(
+            409, "There is no matching draft to confirm. Review a draft first.",
+            "पुष्टि के लिए यह मसौदा नहीं मिला। पहले मौजूदा मसौदा जाँचें।",
+        )
+    if current_review:
+        result_target = turn.review_id
+        if result_target != current_review:
+            raise GuidanceError(409, "Open the current review before deciding.", "फैसला करने से पहले मौजूदा समीक्षा खोलें।")
     return {}
 
 
@@ -208,12 +270,12 @@ def query(state):
     if ref:
         row = domain.batch_view(db, domain.get_batch(db, actor, ref))
         details = {
-            "en": f"Batch {ref} has {row['quantity']} pieces at {amount(row['rate_paise'], 'en')} per piece. Potential value is separate from confirmed wages.",
-            "hi": f"बैच {ref} में {row['quantity']} पीस हैं। दर प्रति पीस {amount(row['rate_paise'], 'hi')} है। संभावित कमाई और पुष्टि हुई मज़दूरी अलग हैं।",
+            "en": f"Batch {ref} has {row['quantity']} pieces of {row['item']}. Each piece pays {amount(row['rate_paise'], 'en')}. The work is due on {row['due_date']}. The confirmed amount still due is {amount(row['balance_paise'], 'en')}.",
+            "hi": f"बैच {ref} में {row['item']} के {row['quantity']} पीस हैं। हर पीस की दर {amount(row['rate_paise'], 'hi')} है। काम {row['due_date']} तक देना है। पक्की मज़दूरी में से {amount(row['balance_paise'], 'hi')} मिलने बाकी हैं।",
         }
         guidance = guide(
-            "Batch details are open. Review the terms on screen.",
-            "बैच का विवरण खुल गया है। स्क्रीन पर शर्तें जाँचें।",
+            "I’ve opened the batch summary.",
+            "मैंने बैच का सारांश खोल दिया है।",
             details=details,
         )
         return {
@@ -226,9 +288,12 @@ def query(state):
     view = domain.dashboard(db, actor)
     if state["parsed"].get("section") == "work":
         rows = view["batches"]
+        contractor = state["parsed"].get("contractor")
+        if contractor:
+            rows = [row for row in rows if row["contractor"].casefold() == contractor.casefold()]
         guidance = guide(
-            "Your work list is open. Say read details aloud to hear the latest batch IDs.",
-            "काम की सूची खुल गई। हाल के बैच नंबर सुनने के लिए विवरण सुनें कहें।",
+            "I’ve opened your work list.",
+            "मैंने आपके काम की सूची खोल दी है।",
             details={
                 "en": (
                     (
@@ -262,25 +327,27 @@ def query(state):
         totals[key] for key in ["payable_paise", "received_paise", "balance_paise"]
     )
     details = {
-        "en": f"You have {len(view['batches'])} visible batches. Confirmed payable: {amount(payable, 'en')}. Received: {amount(received, 'en')}. Confirmed outstanding: {amount(balance, 'en')}.",
-        "hi": f"आपके पास {len(view['batches'])} बैच हैं। पुष्टि हुई मज़दूरी {amount(payable, 'hi')}। प्राप्त भुगतान {amount(received, 'hi')}। पुष्टि हुई बाकी रकम {amount(balance, 'hi')}।",
+        "en": f"Across {len(view['batches'])} batches, the confirmed wages total {amount(payable, 'en')}. Workers have received {amount(received, 'en')}, with {amount(balance, 'en')} left to receive.",
+        "hi": f"इन {len(view['batches'])} बैचों में कुल {amount(payable, 'hi')} की मज़दूरी पक्की हो चुकी है। कामगारों को {amount(received, 'hi')} मिल चुके हैं। {amount(balance, 'hi')} मिलने बाकी हैं।",
     }
     guidance = guide(
-        "Your totals are ready. Use Read details aloud when you are in a private place.",
-        "आपका हिसाब तैयार है। अकेले में विवरण सुनें दबाएं।",
+        "Your confirmed wage totals are ready.",
+        "आपकी पुष्टि हुई मज़दूरी का हिसाब तैयार है।",
         details=details,
     )
     return {
         "result": {
             "response_text": details["en"],
             "guidance": guidance,
-            "navigation": state["parsed"].get("section", "money"),
+            "navigation": state["parsed"].get("section") or "money",
         }
     }
 
 
 def navigate(state):
     section = state["parsed"]["section"]
+    if not section:
+        return {"result": conversation.ask("intent")}
     guidance = navigation_guidance(state["runtime"]["actor"].role, section)
     return {
         "result": {
@@ -321,7 +388,14 @@ def evidence_turn(state):
 
 def client_turn(state):
     db, actor = (state["runtime"][key] for key in ("db", "actor"))
+    if state.get("proposal"):
+        return proposal_turn(state)
     return {"result": client_commands.handle(db, actor, state["parsed"])}
+
+
+def proposal_turn(state):
+    db, actor, turn = (state["runtime"][key] for key in ("db", "actor", "turn"))
+    return {"result": conversation.handle(db, actor, state["conversation"], turn, state["proposal"])}
 
 
 def respond(state):
@@ -342,13 +416,24 @@ def respond(state):
             ),
         )
         result = {"response_text": guidance["text"]["en"], "guidance": guidance}
+    updated_draft = result.get("draft") or {}
+    result["confirmation_required"] = bool(
+        result.get("review") or (
+            updated_draft.get("status") == "ready"
+            and state["intent"] == "issue" and not result.get("_question")
+        )
+    )
     if active and "draft" not in result:
         result["draft"] = batches.draft_view(state["runtime"]["db"], active)
+    status = state["provider_status"]
+    result["ai_status"] = status
     result["interpretation"] = (
-        "AI unavailable; supported parser used"
-        if state.get("ai_unavailable")
-        else "Validated command workflow"
+        "Gemini structured interpretation" if status == "active"
+        else "Explicit decision" if status == "explicit"
+        else "Deterministic fallback" if status in ("disabled", "missing_key")
+        else "AI unavailable; supported parser used"
     )
+    conversation.record_turn(state["conversation"], state["runtime"]["turn"], result, active, state["intent"])
     return {"result": result}
 
 
@@ -364,6 +449,8 @@ def route(state):
         "settlement": "settlement",
         "evidence": "evidence",
         "client_command": "client_command",
+        "control": "client_command",
+        "proposal": "dispatch_proposal",
     }.get(state["intent"], "respond")
 
 
@@ -384,6 +471,7 @@ for name, node in [
     ("settlement", settlement_turn),
     ("evidence", evidence_turn),
     ("client_command", client_turn),
+    ("dispatch_proposal", proposal_turn),
     ("respond", respond),
 ]:
     workflow.add_node(name, node)
@@ -393,7 +481,7 @@ workflow.add_edge("interpret", "resolve_references")
 workflow.add_conditional_edges("resolve_references", route)
 workflow.add_edge("extract_fields", "validate")
 workflow.add_conditional_edges(
-    "validate", lambda s: "clarify" if s["missing"] else "readback"
+    "validate", lambda s: "clarify" if s["missing"] or s.get("question") else "readback"
 )
 workflow.add_edge("clarify", "respond")
 workflow.add_edge("readback", "wait_confirmation")
@@ -408,6 +496,7 @@ workflow.add_edge("review_batch", "respond")
 workflow.add_edge("settlement", "respond")
 workflow.add_edge("evidence", "respond")
 workflow.add_edge("client_command", "respond")
+workflow.add_edge("dispatch_proposal", "respond")
 workflow.add_edge("respond", END)
 graph = workflow.compile()
 

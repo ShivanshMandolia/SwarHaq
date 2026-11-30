@@ -357,7 +357,7 @@ def draft_create(
         actor,
         data.request_id,
         "create_draft",
-        data.model_dump(mode="json"),
+        data.model_dump(mode="json", exclude={"fields": {"issued_date"}} if "issued_date" not in data.fields.model_fields_set else None),
         operation,
     )
 
@@ -392,7 +392,7 @@ def draft_update(
         actor,
         data.request_id,
         f"update_draft:{draft_id}",
-        data.model_dump(mode="json"),
+        data.model_dump(mode="json", exclude={"fields": {"issued_date"}} if "issued_date" not in data.fields.model_fields_set else None),
         operation,
     )
 
@@ -479,9 +479,10 @@ def batch_acknowledge(
 @app.post("/voice/turn")
 def voice_turn(data: Turn, actor=Depends(current_user), db: Session = Depends(get_db)):
     payload = data.model_dump(mode="json")
-    if data.review_id is None:
-        # Keep request fingerprints compatible with existing Phase 2 replays.
-        payload.pop("review_id")
+    # Optional context and submission fields preserve existing replay fingerprints.
+    for key in ("review_id", "selected_batch", "selected_photo", "auto_submitted", "explicit_decision", "batch_control"):
+        if not payload[key]:
+            payload.pop(key)
     return write_once(
         db,
         actor,

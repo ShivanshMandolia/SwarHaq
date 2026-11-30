@@ -55,7 +55,8 @@ def test_auth_logout_and_csrf(clients):
 def test_registry_is_honest(clients):
     worker, _, _, _ = clients
     data = worker.get("/capabilities").json()
-    assert data["ai_status"] == "AI enhancement: key not set"
+    assert data["ai_status"] == "disabled"
+    assert data["gemini"]["provider"] == "gemini"
     by_id = {f["id"]: f["status"] for f in data["features"]}
     assert by_id["returns"] == "Working"
     assert by_id["rework"] == "Pending · Phase 5"

@@ -1,12 +1,13 @@
 import os
 
+from .agent import llm
+
 PHASE = 4
 
 
 def capabilities():
-    enabled = (
-        bool(os.getenv("LLM_API_KEY")) and os.getenv("AI_MODE", "auto") != "disabled"
-    )
+    gemini = llm.diagnostics()
+    status = gemini["status"]
     features = [
         ("dashboards", "Dashboards and batch details", 1),
         ("issue", "Batch creation and voice commands", 2),
@@ -36,23 +37,15 @@ def capabilities():
     entries.append(
         {
             "id": "optional_ai",
-            "label": "Optional LLM extraction",
-            "phase": 2,
-            "status": "Working" if enabled else "Needs key / unavailable",
+            "label": "Gemini contextual interpretation",
+            "phase": 4,
+            "status": "Working" if status == "active" else "Configured" if status == "configured" else "Local fallback",
         }
-    )
-    status = (
-        "AI enhancement: configured (fallback on provider failure)"
-        if enabled
-        else (
-            "AI enhancement: disabled"
-            if os.getenv("LLM_API_KEY")
-            else "AI enhancement: key not set"
-        )
     )
     return {
         "phase": PHASE,
         "ai_status": status,
+        "gemini": gemini,
         "features": entries,
         "voice_diagnostics": os.getenv("VOICE_DIAGNOSTICS") == "1",
     }

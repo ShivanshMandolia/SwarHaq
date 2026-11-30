@@ -53,7 +53,8 @@ def handle(db, actor, context, command):
             guide(
                 "Which batch? Give its ID, for example evidence A104.",
                 "कौन सा बैच? उसका नंबर बताएं, जैसे साक्ष्य A104।",
-            )
+            ),
+            _question="batch",
         )
     batch = domain.get_batch(db, actor, match[1].upper())
     selector = re.sub(r"^(?:piece|पीस)\s+", "", (match[2] or "").lower())
@@ -99,6 +100,7 @@ def handle(db, actor, context, command):
                 ),
                 batch=row,
                 panel="evidence",
+                _question="label",
             )
         selector, target = parsed.groups()
         piece = int(target) if target.isdigit() else None

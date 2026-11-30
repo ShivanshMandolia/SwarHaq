@@ -197,10 +197,10 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
       <div className="action-row">
         <Button variant="outline" disabled={disabled} onClick={() => {
           if (panel === "timeline") onPanel("settlement");
-          else void workflow.send(`why ${batch.id}`);
+          else void workflow.runBatchAction({ tool: "timeline", batch_ref: batch.id });
         }}>Why this amount?</Button>
         {batch.received_paise > 0 && (
-          <Button variant="outline" disabled={disabled} onClick={() => void workflow.send(`receipt ${batch.id}`)}>
+          <Button variant="outline" disabled={disabled} onClick={() => void workflow.runBatchAction({ tool: "receipt", batch_ref: batch.id })}>
             Preview WhatsApp receipt
           </Button>
         )}

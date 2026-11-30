@@ -66,6 +66,8 @@ export default function Home() {
     },
     showSection,
     caps?.voice_diagnostics === true,
+    selected?.id,
+    focusPhoto || undefined,
   );
 
   useEffect(() => {
@@ -445,7 +447,7 @@ export default function Home() {
               <div className="action-row">
                 <Button
                   disabled={workflow.busy || !workflow.review.guidance.details}
-                  onClick={() => workflow.send("haan")}
+                  onClick={() => workflow.send("haan", "decision")}
                 >
                   {workflow.speech.language === "hi"
                     ? "हाँ, पुष्टि करें"
@@ -454,14 +456,14 @@ export default function Home() {
                 <Button
                   variant="outline"
                   disabled={workflow.busy}
-                  onClick={() => workflow.send("nahi")}
+                  onClick={() => workflow.send("nahi", "decision")}
                 >
                   {workflow.review.negative_label
                     ? workflow.speech.language === "hi" ? "प्रस्ताव अस्वीकार करें" : workflow.review.negative_label
                     : workflow.speech.language === "hi" ? "समीक्षा रद्द करें" : "Cancel review"}
                 </Button>
                 {workflow.review.negative_label && (
-                  <Button variant="outline" disabled={workflow.busy} onClick={() => workflow.send("cancel")}>
+                  <Button variant="outline" disabled={workflow.busy} onClick={() => workflow.send("cancel", "decision")}>
                     {workflow.speech.language === "hi" ? "बाद में फैसला करें" : "Decide later"}
                   </Button>
                 )}
@@ -484,13 +486,6 @@ export default function Home() {
           {workflow.refreshNotice && (
             <p role="status" lang={workflow.speech.language}>
               {workflow.refreshNotice}
-            </p>
-          )}
-          {workflow.parserFallback && (
-            <p className="muted" lang={workflow.speech.language}>
-              {workflow.speech.language === "hi"
-                ? "एआई उपलब्ध नहीं है। सामान्य कमांड इस्तेमाल हुई।"
-                : "AI unavailable. The built-in command parser was used."}
             </p>
           )}
           {showNew && worker && (
@@ -519,6 +514,7 @@ export default function Home() {
                   ["Pieces", selected.quantity],
                   ["Rate / piece", money(selected.rate_paise)],
                   ["Potential value", money(selected.potential_paise)],
+                  ...(selected.issued_date ? [["Issue date", selected.issued_date]] : []),
                   ["Due date", selected.due_date],
                   ["Worker", selected.worker],
                   ["Contractor", selected.contractor],
@@ -545,10 +541,10 @@ export default function Home() {
                 </p>
               )}
               <div className="action-row">
-                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`balance ${selected.id}`)}>Returns and wages</Button>
-                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`evidence ${selected.id}`)}>Evidence</Button>
-                {worker && <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`capture evidence ${selected.id}`)}>Capture condition</Button>}
-                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.send(`discrepancies ${selected.id}`)}>Discrepancies and rates</Button>
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.runBatchAction({ tool: "balance", batch_ref: selected.id })}>Returns and wages</Button>
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.runBatchAction({ tool: "evidence_lookup", batch_ref: selected.id })}>Evidence</Button>
+                {worker && <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.runBatchAction({ tool: "evidence_capture", batch_ref: selected.id })}>Capture condition</Button>}
+                <Button variant="outline" disabled={workflow.busy} onClick={() => void workflow.runBatchAction({ tool: "discrepancies", batch_ref: selected.id })}>Discrepancies and rates</Button>
               </div>
               {["evidence", "capture", "discrepancies"].includes(panel) ? (
                 <EvidencePanel key={selected.id} batch={selected} user={user} workflow={workflow}
@@ -741,7 +737,7 @@ export default function Home() {
                       <button className="batch-row" key={b.id} onClick={() => {
                         setSelected(b);
                         setPanel("settlement");
-                        void workflow.send(`balance ${b.id}`);
+                        void workflow.runBatchAction({ tool: "balance", batch_ref: b.id });
                       }}>
                         <span className="batch-main"><strong>{b.id} · {b.item}</strong>
                           {b.settlement_pending && <small>Worker {b.settlement_pending} confirmation pending</small>}
@@ -794,7 +790,6 @@ export default function Home() {
                       </div>
                     ))}
                   </div>
-                  <p className="info-note">{caps?.ai_status}</p>
                   <p className="muted">
                     Private help notes and formal review · Pending · Phase 6
                   </p>
@@ -811,7 +806,7 @@ export default function Home() {
         <Composer
           workflow={workflow}
           role={user.role}
-          aiStatus={caps?.ai_status || "AI enhancement: key not set"}
+          aiStatus={workflow.aiStatus || caps?.ai_status || "missing_key"}
           diagnosticsEnabled={caps?.voice_diagnostics === true}
         />
       </div>

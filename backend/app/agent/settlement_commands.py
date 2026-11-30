@@ -95,7 +95,8 @@ def handle(db, actor, context, command):
             guide(
                 "Which batch? Give its ID or choose it on the dashboard.",
                 "कौन सा बैच? उसका नंबर बताएं या डैशबोर्ड से चुनें।",
-            )
+            ),
+            _question="batch",
         )
     batch_id = match[1].upper()
     data = tail[match.end() :].strip()
@@ -104,6 +105,7 @@ def handle(db, actor, context, command):
         guidance = (
             settlement.receipt(db, actor, batch_id)["guidance"]
             if action == "receipt"
+            else settlement.timeline_guidance(db, actor, row) if action == "timeline"
             else settlement.financial_guidance(row, action)
         )
         return response(guidance, batch=row, panel=action)
@@ -142,7 +144,8 @@ def handle(db, actor, context, command):
                 guide(
                     "How many pieces were accepted? Repeat the batch ID and outcome counts, for example: return A104 accepted 19 rework 4 disputed 2 reason stains.",
                     "कितने पीस स्वीकृत हुए? बैच नंबर और हर गिनती फिर बताएं। जैसे: वापसी A104 स्वीकृत 19 दोबारा 4 विवादित 2 कारण दाग।",
-                )
+                ),
+                _question="accepted",
             )
         if not reason and any(
             payload.get(key) for key in ("rejected", "rework", "disputed")
@@ -151,7 +154,8 @@ def handle(db, actor, context, command):
                 guide(
                     "What is the reason for the exceptions? Repeat the return with the reason after the counts.",
                     "बाकी पीस का कारण क्या है? गिनती के बाद कारण जोड़कर वापसी फिर भेजें।",
-                )
+                ),
+                _question="reason",
             )
     else:
         value = re.fullmatch(
@@ -164,7 +168,8 @@ def handle(db, actor, context, command):
                 guide(
                     "What amount in rupees and what payment reference? Try payment A104 1520 reference CASH-1.",
                     "कितने रुपये और भुगतान का संदर्भ क्या है? जैसे: भुगतान A104 1520 संदर्भ CASH-1।",
-                )
+                ),
+                _question="reference",
             )
         payload = {
             "amount_paise": int(value[1]) * 100 + int((value[2] or "").ljust(2, "0")),

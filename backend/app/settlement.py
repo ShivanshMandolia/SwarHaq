@@ -34,14 +34,6 @@ STALE = guide(
     "यह समीक्षा पुरानी है। पेज रीफ़्रेश करके मौजूदा बैच की समीक्षा खोलें।",
 )
 
-OUTCOME_HI = {
-    "accepted": "स्वीकृत",
-    "rework": "दोबारा काम",
-    "rejected": "अस्वीकृत",
-    "disputed": "विवादित",
-}
-
-
 def stale():
     raise GuidanceError(409, STALE["text"]["en"], STALE["text"]["hi"])
 
@@ -169,15 +161,19 @@ def validate(db, batch, action, data):
 def details_for(payload, kind, language):
     if kind == "payment":
         value = amount(payload["amount_paise"], language)
-        return f"Payment: {value}." if language == "en" else f"भुगतान {value}।"
-    labels = domain.OUTCOMES if language == "en" else OUTCOME_HI.values()
-    breakdown = ", ".join(
-        f"{label}: {payload[key]}" for key, label in zip(domain.OUTCOMES, labels)
-    )
+        return f"The payment amount is {value}." if language == "en" else f"भुगतान की रकम {value} है।"
     value = amount(payload["accepted"] * payload["rate_paise"], language)
     if language == "en":
-        return f"{breakdown}. Accepted value: {value}."
-    return f"{breakdown}। स्वीकृत काम की रकम {value}।"
+        return (
+            f"{payload['accepted']} pieces were accepted and {payload['rejected']} were rejected. "
+            f"{payload['rework']} pieces need rework and {payload['disputed']} are under dispute. "
+            f"The accepted work is worth {value}."
+        )
+    return (
+        f"{payload['accepted']} पीस स्वीकार किए गए और {payload['rejected']} पीस अस्वीकार हुए। "
+        f"{payload['rework']} पीस दोबारा बनाने हैं और {payload['disputed']} पीस पर विवाद है। "
+        f"स्वीकार किए गए काम की रकम {value} है।"
+    )
 
 
 def preview(db, batch, review):
@@ -215,7 +211,7 @@ def preview(db, batch, review):
 
 
 def prepare(
-    db, actor, context, batch_id, action, data, expected_version=None, kind=None
+    db, actor, context, batch_id, action, data, expected_version=None, kind=None, reported_amount=None
 ):
     batch = eligible(db, actor, batch_id, action, lock=True)
     if expected_version is not None and expected_version != batch.version:
@@ -229,6 +225,11 @@ def prepare(
                 "समीक्षा के लिए ऐसा कोई प्रस्ताव बाकी नहीं है।",
             )
         kind, payload = proposal.kind, proposal.payload
+        if reported_amount is not None and payload.get("amount_paise") != reported_amount:
+            raise GuidanceError(
+                409, "That amount differs from the pending payment. Check the proposal before confirming.",
+                "यह रकम बाकी भुगतान प्रस्ताव से अलग है। पुष्टि से पहले प्रस्ताव जाँचें।",
+            )
     else:
         proposal = None
         kind, payload = action, validate(db, batch, action, data)
@@ -358,9 +359,9 @@ def timeline(db, actor, batch_id):
     rows = []
     for event in events:
         payload = event.payload
-        if event.type.startswith("issue_"):
+        if event.type.startswith("issue_") or event.type == "demo_issue":
             rows.append({"type": event.type, "at": event.created_at.isoformat()})
-        elif event.type.startswith(("return_", "payment_", "demo_")):
+        elif event.type.startswith(("return_", "payment_")) or event.type in ("demo_outcome", "demo_payment_confirmed"):
             kind = (
                 "return"
                 if event.type.startswith("return_") or event.type == "demo_outcome"
@@ -399,6 +400,52 @@ def timeline(db, actor, batch_id):
     }
 
 
+def rejection_guidance(db, actor, batch_id):
+    result = timeline(db, actor, batch_id)
+    count = result["batch"]["outcomes"]["rejected"]
+    if not count:
+        return guide(
+            "There are no confirmed rejections for this batch.",
+            "इस बैच के लिए किसी पीस की अस्वीकृति की पुष्टि नहीं हुई है।",
+        )
+    # Phase 4 stores one reason per return and optional piece-specific findings.
+    reasons = list(dict.fromkeys(
+        entry["reason"] for entry in result["events"]
+        if entry["type"] in ("return_confirmed", "demo_outcome") and entry["reason"]
+    ))
+    recorded = " / ".join(reasons)
+    return guide(
+        "I opened the recorded return details.",
+        "मैंने दर्ज वापसी का विवरण खोल दिया है।",
+        details={
+            "en": f"{count} pieces were rejected. " + (
+                f"The recorded reason for the return exceptions is: {recorded}."
+                if recorded else "No reason was recorded."
+            ),
+            "hi": f"{count} पीस अस्वीकृत हुए। " + (
+                f"वापसी में दर्ज वजह है: {recorded}।" if recorded else "कोई वजह दर्ज नहीं है।"
+            ),
+        },
+    )
+
+
+def timeline_guidance(db, actor, row):
+    result = timeline(db, actor, row["id"])
+    entries = [
+        entry for entry in result["events"]
+        if entry["type"] in ("return_confirmed", "payment_confirmed", "demo_outcome", "demo_payment_confirmed")
+    ]
+    guidance = financial_guidance(row, "timeline")
+    for lang in ("en", "hi"):
+        before = "Confirmed events. " if lang == "en" else "पुष्टि हुई घटनाएँ। "
+        if entries:
+            guidance["details"][lang] = (
+                before + ". ".join(entry["details"][lang] for entry in entries)
+                + ". " + guidance["details"][lang]
+            )
+    return guidance
+
+
 def financial_guidance(row, panel):
     navigation = {
         "timeline": (
@@ -410,24 +457,24 @@ def financial_guidance(row, panel):
             "WhatsApp खोलने से पहले रसीद जाँचें।",
         ),
         "settlement": (
-            "The batch balance is open. Choose Read details aloud for a private readback.",
-            "बैच का हिसाब खुल गया है। अकेले में विवरण सुनें दबाएं।",
+            "I’ve opened the wage summary for this batch.",
+            "मैंने इस बैच का हिसाब खोल दिया है।",
         ),
     }
     fields = {
-        "potential_paise": ("Potential value", "संभावित कमाई"),
-        "payable_paise": ("Confirmed payable", "पुष्टि हुई मज़दूरी"),
-        "received_paise": ("Confirmed received", "मिला भुगतान"),
-        "balance_paise": ("Confirmed outstanding", "पुष्टि हुई बाकी रकम"),
-        "rework_paise": ("Rework", "दोबारा काम"),
-        "disputed_paise": ("Disputed", "विवादित"),
+        "potential_paise": ("The full batch could earn {}.", "पूरे बैच से {} की कमाई हो सकती है।"),
+        "payable_paise": ("The confirmed wages come to {}.", "{} की मज़दूरी पक्की हो चुकी है।"),
+        "received_paise": ("The worker has received {}.", "कामगार को {} मिल चुके हैं।"),
+        "balance_paise": ("The worker has {} left to receive.", "कामगार को {} मिलने बाकी हैं।"),
+        "rework_paise": ("The work to redo is worth {}.", "दोबारा किए जाने वाले काम की रकम {} है।"),
+        "disputed_paise": ("The amount under dispute is {}.", "{} की रकम पर विवाद है।"),
     }
     return guide(
         *navigation[panel],
         details={
-            lang: ". ".join(
-                f"{labels[i]}: {amount(row[key], lang)}"
-                for key, labels in fields.items()
+            lang: " ".join(
+                sentences[i].format(amount(row[key], lang))
+                for key, sentences in fields.items()
             )
             for i, lang in enumerate(("en", "hi"))
         },

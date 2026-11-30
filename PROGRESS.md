@@ -83,4 +83,11 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - The optional Gemini prompt interprets short Hindi, Hinglish and English replies using the question's field name. Tests use mocked provider replies. Existing draft and approval checks stay in place.
 - The local API was rebuilt and passed the smoke test. All 42 PostgreSQL tests passed, including deadline corrections and contextual model isolation.
 
+### Phase 4.1 contextual conversation upgrade
+
+- Gemini now proposes typed operations using actor- and thread-scoped context. The local parser handles explicit decisions and provider fallback. Existing services validate and apply authorized operations. Older batch snapshot hashes and request replays are compatible with migration `004b`.
+- Continuous voice mode sends eligible native dictation pastes after a cancellation window and speaks each response in the selected language. The command field regains focus between turns, including while a draft is ready. The user ends the conversation when finished. Standalone review decisions wait for Send or a confirmation button.
+- Verified on 30 November 2026 with a no-key production Compose build, TypeScript, migration `004b`, all 44 PostgreSQL tests, all 15 frontend speech and input tests, and HTTP smoke and Phase 2–4 rehearsals. All eleven requested utterances were exercised through the application with mocked Gemini outputs. Tests covered prior-record references, rate deltas, quantity corrections, distinct issue and due dates, payment confirmation boundaries, recorded rejection reasons, private photos, and timelines.
+- The in-app browser reported completed automatic replies in English and Hindi. The clipboard bridge did not reproduce native Wispr Flow paste, and the desktop browser check timed out. Live Gemini checks confirmed draft creation, the 30-to-35-piece correction, the overall wage question, and the B205 summary. The updated production build, 16 speech and input tests, and 9 agent boundary tests passed. Real Wispr Flow dictation and physical audio remain device checks.
+
 ## Phases 5–11 — Pending

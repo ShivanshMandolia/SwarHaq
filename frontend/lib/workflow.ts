@@ -17,6 +17,7 @@ export type Fields = {
   item?: string;
   quantity?: number;
   rate_paise?: number;
+  issued_date?: string | null;
   due_date?: string;
   material_notes?: string;
   visibility?: "private" | "shared";
@@ -32,11 +33,17 @@ export type Draft = {
   potential_paise: number;
   batch_id?: string;
 };
+type BatchControl = {
+  tool: "balance" | "timeline" | "receipt" | "evidence_lookup" | "evidence_capture" | "discrepancies" | "private_review";
+  batch_ref: string;
+  photo_id?: string;
+  piece?: number;
+};
 export type Result = {
   draft?: Draft | null;
   response_text?: string;
   batch?: Batch;
-  interpretation?: string;
+  ai_status?: string;
   guidance?: Guidance;
   navigation?: Section;
   panel?: BatchPanel;
@@ -56,6 +63,8 @@ export function useWorkflow(
   onBatch: (batch: Batch, panel?: BatchPanel, evidenceId?: string) => void,
   onNavigate: (section: Section) => void,
   diagnosticsEnabled = false,
+  selectedBatch?: string,
+  selectedPhoto?: string,
 ) {
   const speech = useSpeechGuidance(user?.id, diagnosticsEnabled);
   const { announce, clear } = speech;
@@ -63,7 +72,7 @@ export function useWorkflow(
     [draft, setDraft] = useState<Draft | null>(null),
     [review, setReview] = useState<Result["review"]>(null),
     [refreshFailed, setRefreshFailed] = useState(false),
-    [parserFallback, setParserFallback] = useState(false),
+    [aiStatus, setAiStatus] = useState<string>(),
     [busy, setBusy] = useState(false),
     [clientBusy, setClientBusy] = useState(false),
     [clientAction, setClientAction] = useState<ActionRequest | null>(null),
@@ -87,7 +96,7 @@ export function useWorkflow(
     updateClientBusy(false);
     setClientAction(null);
     setRefreshFailed(false);
-    setParserFallback(false);
+    setAiStatus(undefined);
     retry.current = null;
   }
 
@@ -133,9 +142,7 @@ export function useWorkflow(
     if (result.navigation && sections.includes(result.navigation)) onNavigate(result.navigation);
     if (result.batch)
       onBatch(result.batch, result.panel && batchPanels.includes(result.panel) ? result.panel : undefined, result.evidence?.id);
-    setParserFallback(
-      result.interpretation === "AI unavailable; supported parser used",
-    );
+    if (result.ai_status && result.ai_status !== "explicit") setAiStatus(result.ai_status);
     const action = result.client_action;
     setClientAction(null);
     switch (action?.type) {
@@ -179,7 +186,6 @@ export function useWorkflow(
     const id = ++navigation.current;
     speech.allowNext();
     clear();
-    setParserFallback(false);
     try {
       const guidance = await api<Guidance>(`/guidance/navigation/${section}`);
       if (id === navigation.current) announce(guidance);
@@ -202,7 +208,6 @@ export function useWorkflow(
       retry.current = { fingerprint, id: crypto.randomUUID() };
     setBusy(true);
     setRefreshFailed(false);
-    setParserFallback(false);
     try {
       const result = await api<Result>(path, {
         method,
@@ -228,16 +233,25 @@ export function useWorkflow(
       }
     }
   }
-  async function send(text = command) {
-    if (!text.trim() || !thread) return;
+  async function send(
+    text = command,
+    submission: "manual" | "auto" | "decision" = "manual",
+    batchControl?: BatchControl,
+  ) {
+    if (!text.trim() || !thread || activeRequest.current) return;
+    speech.prepareForTurn();
     const result = await mutate("/voice/turn", {
       text,
       thread_id: thread,
-      ...(review
-        ? { review_id: review.id }
-        : draft && !["committed", "cancelled"].includes(draft.status)
-          ? { draft_id: draft.id, expected_version: draft.version }
-          : {}),
+      ...(batchControl ? { batch_control: batchControl } : {}),
+      ...(selectedBatch ? { selected_batch: selectedBatch } : {}),
+      ...(selectedPhoto ? { selected_photo: selectedPhoto } : {}),
+      ...(submission === "auto" ? { auto_submitted: true } : {}),
+      ...(submission === "decision" ? { explicit_decision: true } : {}),
+      ...(review ? { review_id: review.id } : {}),
+      ...(draft && !["committed", "cancelled"].includes(draft.status)
+        ? { draft_id: draft.id, expected_version: draft.version }
+        : {}),
     });
     if (result) setCommand("");
   }
@@ -260,7 +274,7 @@ export function useWorkflow(
     review,
     speech,
     refreshNotice: refreshFailed ? refreshIssue.text[speech.language] : null,
-    parserFallback,
+    aiStatus,
     busy,
     clientBusy,
     clientAction,
@@ -273,6 +287,7 @@ export function useWorkflow(
     guideScreen,
     mutate,
     send,
+    runBatchAction: (action: BatchControl) => send(action.tool, "manual", action),
     reloadDraft,
   };
 }

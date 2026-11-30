@@ -38,8 +38,8 @@ QUESTIONS = {
 }
 
 REVIEW = guide(
-    "Review the draft. In private, say Read details aloud or use the button. Send yes or haan to save, or no or nahi to make a correction.",
-    "मसौदा जाँचें। अकेले में शर्तें सुनने के लिए विवरण सुनें कहें या बटन दबाएं। सहेजने के लिए हाँ या सुधार करने के लिए नहीं भेजें।",
+    "Your draft is ready. Tell me what to change, or use the confirmation button when the details are right.",
+    "आपका मसौदा तैयार है। कुछ बदलना हो तो मुझे बताइए। सब सही है तो हाँ वाला बटन दबाइए।",
 )
 PAUSED = guide(
     "Nothing was saved. Correct the quantity, rate, date or who can see it. Then review the draft again.",
@@ -80,6 +80,9 @@ def draft_guidance(fields, missing, status, contractor, potential):
     if missing:
         return QUESTIONS[missing[0]]
     deadline = date.fromisoformat(fields["due_date"])
+    issued = date.fromisoformat(fields["issued_date"]) if fields.get("issued_date") else None
+    issue_en = f"Issued {issued.day} {month_name[issued.month]} {issued.year}. " if issued else ""
+    issue_hi = f"काम {issued.day} {HINDI_MONTHS[issued.month - 1]} {issued.year} को मिला। " if issued else ""
     count, rate = fields["quantity"], fields["rate_paise"]
     item = fields["item"]
     notes = fields["material_notes"]
@@ -88,19 +91,21 @@ def draft_guidance(fields, missing, status, contractor, potential):
         **REVIEW,
         "details": {
             "en": (
-                f"{count} pieces of {item} at {amount(rate, 'en')} per piece. "
-                f"Due {deadline.day} {month_name[deadline.month]} {deadline.year}. "
-                f"Potential earnings: {amount(potential, 'en')}. Contractor: {contractor}. "
-                f"Material notes: {notes or 'none'}. "
-                f"{'Share for contractor review.' if shared else 'Save privately.'} "
+                f"You received {count} pieces of {item} from {contractor}. "
+                f"The rate is {amount(rate, 'en')} per piece. "
+                f"{issue_en}The work is due on {deadline.day} {month_name[deadline.month]} {deadline.year}. "
+                f"You could earn {amount(potential, 'en')} for this work. "
+                f"{f'The note about the materials says {notes}. ' if notes else ''}"
+                f"{'The batch will be shared with the contractor for review.' if shared else 'The batch will be saved privately.'} "
                 f"{REVIEW['text']['en']}"
             ),
             "hi": (
-                f"{HINDI_ITEMS.get(item.lower(), item)} के {count} पीस। दर प्रति पीस {amount(rate, 'hi')}। "
-                f"देने की तारीख {deadline.day} {HINDI_MONTHS[deadline.month - 1]} {deadline.year} है। "
-                f"संभावित कमाई {amount(potential, 'hi')}। ठेकेदार: {contractor}। "
-                f"सामग्री का विवरण: {notes or 'कोई नहीं'}। "
-                f"{'ठेकेदार की समीक्षा के लिए साझा करें।' if shared else 'रिकॉर्ड अपने पास निजी रखें।'} "
+                f"आपको {'असलम' if contractor.casefold() == 'aslam' else contractor} से {HINDI_ITEMS.get(item.lower(), item)} के {count} पीस मिले हैं। "
+                f"हर पीस की दर {amount(rate, 'hi')} है। "
+                f"{issue_hi}काम {deadline.day} {HINDI_MONTHS[deadline.month - 1]} {deadline.year} तक देना है। "
+                f"इस काम से {amount(potential, 'hi')} की कमाई हो सकती है। "
+                f"{f'सामग्री के बारे में आपने यह लिखा है। {notes}। ' if notes else ''}"
+                f"{'यह बैच जाँच के लिए ठेकेदार के साथ साझा होगा।' if shared else 'यह बैच आपके निजी रिकॉर्ड में सहेजा जाएगा।'} "
                 f"{REVIEW['text']['hi']}"
             ),
         },

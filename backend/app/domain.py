@@ -79,6 +79,7 @@ def _batch_view(db, batch):
         "item": batch.item,
         "quantity": batch.quantity,
         "rate_paise": batch.rate_paise,
+        "issued_date": batch.issued_date.isoformat() if batch.issued_date else None,
         "due_date": str(batch.due_date),
         "material_notes": batch.material_notes,
         "visibility": batch.visibility,

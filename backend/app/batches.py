@@ -42,6 +42,11 @@ def validated_fields(db, actor, raw):
         values["item"] = values["item"].strip()
         if not values["item"]:
             raise GuidanceError(422, "Enter the work type.", "काम का प्रकार दर्ज करें।")
+    if values.get("issued_date") and values.get("due_date") and values["issued_date"] > values["due_date"]:
+        raise GuidanceError(
+            422, "When is the work due? The deadline must be on or after the issue date.",
+            "काम कब देना है? देने की तारीख काम मिलने की तारीख से पहले नहीं हो सकती।",
+        )
     return values
 
 
@@ -162,6 +167,7 @@ def decide_draft(db, actor, draft_id, version, decision, request_id):
         item=fields["item"],
         quantity=fields["quantity"],
         rate_paise=fields["rate_paise"],
+        issued_date=date.fromisoformat(fields["issued_date"]) if fields.get("issued_date") else None,
         due_date=date.fromisoformat(fields["due_date"]),
         material_notes=fields.get("material_notes", ""),
         visibility=fields["visibility"],
