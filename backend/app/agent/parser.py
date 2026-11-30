@@ -69,6 +69,8 @@ NAVIGATION_COMMANDS = {
     "pending": ("open acknowledgements", "पुष्टि बाकी खोलें", "पुष्टि बाकी खोलो"),
     "workers": ("open workers", "कामगार सूची खोलें", "कामगार सूची खोलो"),
     "help": ("help", "open help", "madad", "मदद"),
+    "new": ("open new batch", "new batch form", "naya batch kholo", "नया बैच खोलो"),
+    "back": ("back", "go back", "pichhe jao", "पीछे जाओ", "वापस जाओ"),
 }
 
 
@@ -133,13 +135,20 @@ def parse(text, missing=None, today=None):
             "batch_ref": batch_id.upper(),
             "fields": {},
         }
-    query = re.search(r"\b(show|list|balance|hisaab|dikhao|query)\b|हिसाब|दिखाओ", text)
-    ref = re.search(r"\b([a-z][a-z0-9-]*\d[a-z0-9-]*)\b", text)
+    direct_batch = re.fullmatch(
+        r"(?:open batch|show batch|बैच खोलो) ([a-z][a-z0-9-]{1,31})", bare
+    )
+    query = direct_batch or re.search(
+        r"\b(show|list|balance|hisaab|dikhao|query|earnings|outstanding)\b|हिसाब|दिखाओ|कमाई",
+        text,
+    )
+    ref = direct_batch or re.search(r"\b([a-z][a-z0-9-]*\d[a-z0-9-]*)\b", text)
     if query:
         return {
             "intent": "query",
             "fields": {},
             "batch_ref": ref[1].upper() if ref else None,
+            "section": "work" if bare in ("list batches", "show batches") else "money",
         }
     fields = {}
     alias = re.search(r"\b(?:batch\s+)?([ab]\d{3}|w[a-f0-9]{10})\b", text)

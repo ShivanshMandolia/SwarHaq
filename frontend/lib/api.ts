@@ -78,6 +78,7 @@ export type Dashboard = {
 };
 export type Capabilities = {
   phase: number;
+  voice_diagnostics?: boolean;
   ai_status: string;
   features: { id: string; label: string; phase: number; status: string }[];
 };

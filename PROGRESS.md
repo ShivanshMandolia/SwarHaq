@@ -57,4 +57,12 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - PostgreSQL regression: 34 passed. SQLite regression: 32 passed, 2 PostgreSQL-only checks skipped. TypeScript, production Next.js, and all five speech-engine tests passed.
 - Two independent browser sign-ins verified the worker and contractor photo views, a fictional private file upload, a Hinglish command and Hindi text fallback, financial timeline, and the consent-gated `wa.me` URL with a receipt preview. The test stopped at the link. Real Wispr Flow dictation, audible playback in both languages and physical camera capture remain device checks. Gemini stayed disabled for the rehearsal.
 
+## Phase 4.1 — Voice-first experience
+
+- The persistent composer focuses the command field when voice mode starts and between turns. It pauses browser input while speech or a request is active. A trusted paste with the terminal `bhejo` or `भेजो` marker can submit in voice mode. Keyboard text, unmarked inserts and multiline pastes stay unsubmitted. Manual Send uses the same LangGraph turn and approval checks.
+- New deterministic commands cover Back, language, replay, consented readback, camera opening, capture and private save, and receipt preparation. Camera permission, the external Wispr Flow shortcut and external WhatsApp sending remain user steps. The manually controlled forms and file upload remain available.
+- Clean no-key Docker startup, TypeScript, the HTTP smoke test and the Phase 2 and Phase 4 HTTP rehearsals passed. PostgreSQL regression passed all 37 tests. The SQLite run passed 35 and skipped two PostgreSQL concurrency checks. All nine voice-input and speech unit tests passed, including the marker rules, local-only details, and playback lifecycle.
+- The in-app browser verified focus restoration, inert typing and unmarked insertion, manual Send, Hindi language selection and visible fallback, camera correction without a frame, Back, and receipt preparation before a manual WhatsApp link. The browser clipboard bridge did not exercise the trusted native paste path. Windows Chrome automation ended before establishing a test session. The user deferred live Wispr Flow, audible playback and physical camera checks to the device.
+- The developer diagnostics are off by default. They show recent speech submissions, starts, completions, stops, errors and unavailable voices without including transcripts or guidance text.
+
 ## Phases 5–11 — Pending

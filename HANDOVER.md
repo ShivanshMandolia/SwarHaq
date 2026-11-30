@@ -1,6 +1,6 @@
 # Developer handover
 
-Phases 1–2 are implemented. Stop here. Developer 2 owns Phases 3–4; read PROJECT_SPEC.md and ROADMAP.md before extending the product. See PROGRESS.md for the final verification results.
+Phases 1–4 and the Phase 4.1 voice upgrade are implemented. Read PROJECT_SPEC.md and ROADMAP.md before extending the product. See PROGRESS.md for verification and remaining device checks.
 
 ## Architecture and structure
 
@@ -93,6 +93,16 @@ Migration `004` follows `003` and adds `evidence` and `dispute_reviews`. Core mo
 Return preparation accepts optional `findings` objects with `piece`, `outcome` and `condition`. The service rejects out-of-range or repeated pieces and findings beyond an outcome count. Photo uploads accept single-frame JPEG, PNG and WebP up to 5 MiB. The API strips metadata and stores a resized JPEG in `swarhaq_evidence`. Back up that volume alongside PostgreSQL. Upload saves the file before committing metadata, so an interrupted transaction may leave an unreferenced file.
 
 Possible discrepancy requires an exact piece and specific condition with both photo and label recorded before the active return proposal. Role filtering applies before comparisons that use photos. Rate history uses up to ten earlier shared acknowledged batches for the same parties and normalized item, excluding seeded examples. Repeated-reason observations require at least three of those batches with confirmed matching rejection reasons before the current proposal. Private drafts capture the reviewed observations and are visible to their owning worker. None of these evidence workflows writes financial events.
+
+## Phase 4.1 voice interaction
+
+The persistent composer uses the `VoiceInputProvider` contract with a Wispr Flow Desktop insertion adapter. In opt-in voice mode a trusted plain-text insertion may propose a turn only with the explicit terminal `bhejo` or `भेजो` marker. No provider identity or completion signal is inferred from clipboard events. Manual Send uses the same versioned `/voice/turn` path.
+
+The existing graph uses `client_commands.py` for allowlisted client actions. The frontend handles language, replay, one-time private readback, evidence camera and receipt preparation as typed actions. Camera commands request video only. A captured preview is local until the user explicitly saves it through the unchanged evidence API. WhatsApp preparation leaves external opening, recipient choice and sending to the user.
+
+For local diagnostics, start Compose with `VOICE_DIAGNOSTICS=1` (for example `$env:VOICE_DIAGNOSTICS = '1'` in PowerShell before starting Compose). The panel shows the last 60 speech events, with response number, language and state. It stores no transcript or guidance text and is off by default. Check `submitted → started → completed` for each installed voice, or the reported fallback. Test physical dictation with the configured Desktop shortcut and a separate yes/no turn. Browser speech availability depends on the selected voice and device.
+
+For the device check, start voice mode and use the real shortcut to dictate `show S001, bhejo`. Confirm that S001 opens and the field is focused once the reply ends. Try an unmarked dictation and check that the text stays in the field, then use a separate `bhejo` insertion. Select each reply language with an installed voice and check its diagnostics. To verify camera capture, grant permission for the demo site, photograph a fictional swatch, save it privately, and confirm the worker can retrieve it.
 
 ## Next developer: Phases 5–6
 

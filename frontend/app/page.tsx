@@ -65,9 +65,36 @@ export default function Home() {
       setShowNew(false);
     },
     showSection,
+    caps?.voice_diagnostics === true,
   );
 
+  useEffect(() => {
+    const action = workflow.clientAction?.action.type;
+    if (!workflow.busy && (!selected || panel !== "capture") &&
+        (action === "camera_capture" || action === "camera_close" || action === "photo_save")) {
+      workflow.speech.announce({ text: {
+        en: "Start with open camera and the batch ID. You can also open the evidence form.",
+        hi: "पहले कैमरा खोलो और बैच नंबर कहें। आप साक्ष्य फ़ॉर्म भी खोल सकते हैं।",
+      } }, true);
+    }
+  }, [workflow.clientAction, workflow.busy, selected?.id, panel]);
+
   function showSection(section: string) {
+    if (section === "back") {
+      if (showNew) setShowNew(false);
+      else if (selected && panel !== "settlement") setPanel("settlement");
+      else if (selected) setSelected(null);
+      else setTab("work");
+      return;
+    }
+    if (section === "new") {
+      if (user?.role === "worker") {
+        setSelected(null);
+        setTab("work");
+        setShowNew(true);
+      }
+      return;
+    }
     setTab(section);
     setSelected(null);
     setShowNew(false);
@@ -741,9 +768,9 @@ export default function Home() {
                 <section className="panel">
                   <h2>A workspace that speaks your language</h2>
                   <p>
-                    Focus the command field. Dictate using your configured Wispr
-                    Flow shortcut, wait for the completed text, then press Send.
-                    You can always type instead.
+                    Start voice mode, then use your Wispr Flow shortcut when the
+                    panel says it is ready. End the command with “bhejo”.
+                    You can also type and press Send.
                   </p>
                   <p>
                     Choose English or Hindi in the voice controls. Turn voice on
@@ -785,6 +812,7 @@ export default function Home() {
           workflow={workflow}
           role={user.role}
           aiStatus={caps?.ai_status || "AI enhancement: key not set"}
+          diagnosticsEnabled={caps?.voice_diagnostics === true}
         />
       </div>
     </div>

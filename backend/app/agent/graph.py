@@ -6,7 +6,7 @@ from ..models import Conversation, User
 from ..guidance import GuidanceError, amount, guide, navigation_guidance
 from .parser import parse, normalize
 from .llm import extract
-from . import evidence_commands, settlement_commands
+from . import client_commands, evidence_commands, settlement_commands
 
 
 REVIEW_MODULES = {
@@ -47,6 +47,9 @@ def load_context(state):
 
 def interpret(state):
     turn = state["runtime"]["turn"]
+    client_command = client_commands.parse_command(turn.text)
+    if client_command:
+        return {"parsed": client_command, "intent": "client_command", "fields": {}}
     evidence_command = evidence_commands.parse_command(turn.text)
     if evidence_command:
         return {"parsed": evidence_command, "intent": "evidence", "fields": {}}
@@ -204,6 +207,39 @@ def query(state):
             }
         }
     view = domain.dashboard(db, actor)
+    if state["parsed"].get("section") == "work":
+        rows = view["batches"]
+        guidance = guide(
+            "Your work list is open. Say read details aloud to hear the latest batch IDs.",
+            "काम की सूची खुल गई। हाल के बैच नंबर सुनने के लिए विवरण सुनें कहें।",
+            details={
+                "en": (
+                    (
+                        f"{len(rows)} visible batches. Latest IDs: "
+                        + ", ".join(row["id"] for row in rows[:10])
+                        + "."
+                    )
+                    if rows
+                    else "No batches are available."
+                ),
+                "hi": (
+                    (
+                        f"{len(rows)} बैच हैं। हाल के बैच नंबर: "
+                        + ", ".join(row["id"] for row in rows[:10])
+                        + "।"
+                    )
+                    if rows
+                    else "कोई बैच उपलब्ध नहीं है।"
+                ),
+            },
+        )
+        return {
+            "result": {
+                "navigation": "work",
+                "response_text": guidance["text"]["en"],
+                "guidance": guidance,
+            }
+        }
     totals = view["totals"]
     payable, received, balance = (
         totals[key] for key in ["payable_paise", "received_paise", "balance_paise"]
@@ -217,7 +253,13 @@ def query(state):
         "आपका हिसाब तैयार है। अकेले में विवरण सुनें दबाएं।",
         details=details,
     )
-    return {"result": {"response_text": details["en"], "guidance": guidance}}
+    return {
+        "result": {
+            "response_text": details["en"],
+            "guidance": guidance,
+            "navigation": state["parsed"].get("section", "money"),
+        }
+    }
 
 
 def navigate(state):
@@ -260,6 +302,11 @@ def evidence_turn(state):
     }
 
 
+def client_turn(state):
+    db, actor = (state["runtime"][key] for key in ("db", "actor"))
+    return {"result": client_commands.handle(db, actor, state["parsed"])}
+
+
 def respond(state):
     result = dict(state.get("result") or {})
     if not result:
@@ -294,6 +341,7 @@ def route(state):
         "review_batch": "review_batch",
         "settlement": "settlement",
         "evidence": "evidence",
+        "client_command": "client_command",
     }.get(state["intent"], "respond")
 
 
@@ -313,6 +361,7 @@ for name, node in [
     ("review_batch", review_batch),
     ("settlement", settlement_turn),
     ("evidence", evidence_turn),
+    ("client_command", client_turn),
     ("respond", respond),
 ]:
     workflow.add_node(name, node)
@@ -336,6 +385,7 @@ workflow.add_edge("navigate", "respond")
 workflow.add_edge("review_batch", "respond")
 workflow.add_edge("settlement", "respond")
 workflow.add_edge("evidence", "respond")
+workflow.add_edge("client_command", "respond")
 workflow.add_edge("respond", END)
 graph = workflow.compile()
 

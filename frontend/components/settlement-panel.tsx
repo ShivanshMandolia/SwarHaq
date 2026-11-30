@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, money, type Batch, type User } from "@/lib/api";
 import type { Guidance } from "@/lib/guidance";
 import type { Workflow } from "@/lib/workflow";
@@ -38,6 +38,7 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [shareConsent, setShareConsent] = useState(false);
+  const handledReceipt = useRef(0);
   const [loadFailed, setLoadFailed] = useState(false);
   const [localError, setLocalError] = useState("");
   const path = `/batches/${batch.id}`;
@@ -65,6 +66,25 @@ export function SettlementPanel({ batch, user, workflow, panel, onPanel }: {
     }
     return () => { current = false; };
   }, [path, batch.version, panel, language]);
+
+  useEffect(() => {
+    const request = workflow.clientAction;
+    if (workflow.busy || request?.action.type !== "whatsapp_prepare" ||
+        request.action.batch_id !== batch.id || request.id === handledReceipt.current || panel !== "receipt") return;
+    handledReceipt.current = request.id;
+    if (receipt) {
+      setShareConsent(true);
+      workflow.speech.announce({ text: {
+        en: "The WhatsApp link is ready. Open WhatsApp, choose the recipient, and send the receipt yourself.",
+        hi: "WhatsApp लिंक तैयार है। WhatsApp खोलें, पाने वाला व्यक्ति चुनें और रसीद खुद भेजें।",
+      } });
+    } else {
+      workflow.speech.announce({ text: {
+        en: "Review the receipt preview, then say prepare WhatsApp again.",
+        hi: "रसीद जाँचें, फिर WhatsApp तैयार करने की कमांड दोबारा बोलें।",
+      } });
+    }
+  }, [workflow.clientAction, workflow.busy, batch.id, panel]);
 
   function prepare(action: "return" | "payment" | "review", fields = {}) {
     return workflow.mutate(`${path}/settlement/prepare`, {

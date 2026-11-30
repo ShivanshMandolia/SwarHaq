@@ -14,6 +14,7 @@ import { api, money, type Batch, type User } from "@/lib/api";
 import type { Draft, Fields, Workflow } from "@/lib/workflow";
 import type { LocalizedText } from "@/lib/guidance";
 import { SpeechControls } from "./speech-output";
+import { stripSpokenSend, wisprFlowDesktop } from "@/lib/voice-input";
 
 const fieldCorrections: Record<string, LocalizedText> = {
   batch_id: {
@@ -472,14 +473,40 @@ export function Composer({
   workflow,
   aiStatus,
   role,
+  diagnosticsEnabled,
 }: {
   workflow: Workflow;
   aiStatus: string;
   role: User["role"];
+  diagnosticsEnabled: boolean;
 }) {
   const container = useRef<HTMLElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [voiceMode, setVoiceMode] = useState(false);
   const { speech } = workflow;
   const hi = speech.language === "hi";
+  const waiting = workflow.busy || workflow.clientBusy || !workflow.thread;
+  const locked = voiceMode && (waiting || speech.speaking);
+
+  useEffect(() => {
+    if (voiceMode && !locked) field.current?.focus({ preventScroll: true });
+  }, [voiceMode, locked]);
+
+  function toggleVoiceMode() {
+    const enabled = !voiceMode;
+    setVoiceMode(enabled);
+    speech.setTurnCue(enabled);
+    speech.setVoiceMuted(!enabled, enabled ? { text: {
+      en: "Voice mode is on. When I finish speaking, use your Wispr Flow shortcut. End each command with bhejo.",
+      hi: "आवाज़ मोड चालू है। मेरे बोलने के बाद Wispr Flow शॉर्टकट इस्तेमाल करें। कमांड के अंत में भेजो कहें।",
+    } } : undefined);
+    if (enabled && !waiting) field.current?.focus({ preventScroll: true });
+  }
+
+  function submitTurn(turn: string) {
+    workflow.setCommand(turn);
+    void workflow.send(turn);
+  }
   useEffect(() => {
     const composer = container.current;
     const workspace = composer?.parentElement;
@@ -507,12 +534,28 @@ export function Composer({
         <strong lang={speech.language}>
           {hi ? "आवाज़ और लिखित कमांड" : "Voice and text commands"}
         </strong>
+        <Button type="button" variant={voiceMode ? "outline" : "default"} onClick={toggleVoiceMode}
+          aria-pressed={voiceMode} className="voice-mode-toggle" lang={speech.language}>
+          {voiceMode
+            ? (hi ? "आवाज़ मोड बंद करें" : "End voice mode")
+            : (hi ? "आवाज़ मोड चालू करें" : "Start voice mode")}
+        </Button>
         <span>{aiStatus}</span>
       </div>
+      {voiceMode && (
+        <p className="voice-turn" role="status" lang={speech.language}>
+          {waiting
+            ? (hi ? "कमांड पर काम हो रहा है…" : "Working on your turn…")
+            : speech.speaking
+              ? (hi ? "मार्गदर्शन सुनें, फिर बोलें।" : "Agent speaking. Wait before dictating.")
+              : (hi ? "अब आपकी बारी है। Wispr Flow शॉर्टकट से बोलें।" : "Your turn. Use your Wispr Flow shortcut.")}
+        </p>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          workflow.send();
+          if (!waiting && !locked)
+            void workflow.send(voiceMode ? stripSpokenSend(workflow.command) : workflow.command);
         }}
       >
         <label className="sr-only" htmlFor="command" lang={speech.language}>
@@ -523,8 +566,11 @@ export function Composer({
         <div className="composer-input">
           <textarea
             id="command"
+            ref={field}
             rows={2}
             maxLength={2000}
+            readOnly={locked}
+            aria-describedby="voice-command-help"
             placeholder={
               hi
                 ? role === "worker"
@@ -535,16 +581,38 @@ export function Composer({
                   : "Try: show A104, or mera hisaab dikhao…"
             }
             value={workflow.command}
-            onFocus={speech.interrupt}
+            onPaste={(event) => {
+              if (!voiceMode) return;
+              if (!workflow.acceptsVoiceTurn()) {
+                event.preventDefault();
+                return;
+              }
+              const turn = wisprFlowDesktop.fromInsertion(
+                event.clipboardData.getData("text/plain"), event.currentTarget.value, event.nativeEvent.isTrusted,
+              );
+              if (!turn || turn.length > 2000) return;
+              event.preventDefault();
+              submitTurn(turn);
+            }}
             onChange={(e) => {
-              speech.interrupt();
+              if (voiceMode) {
+                if (!workflow.acceptsVoiceTurn()) return;
+                const turn = wisprFlowDesktop.fromPasteEdit(
+                  e.target.value, workflow.command, e.nativeEvent as InputEvent,
+                );
+                if (turn && turn.length <= 2000) {
+                  submitTurn(turn);
+                  return;
+                }
+              }
+              if (!voiceMode) speech.interrupt();
               workflow.setCommand(e.target.value);
             }}
           />
           <Button
             type="submit"
             disabled={
-              workflow.busy || !workflow.command.trim() || !workflow.thread
+              waiting || locked || !workflow.command.trim()
             }
           >
             <Send size={18} />
@@ -558,12 +626,26 @@ export function Composer({
           </Button>
         </div>
       </form>
-      <p lang={speech.language}>
-        {hi
-          ? "Wispr Flow से बोलें या टाइप करें। पूरा लिखा हुआ जाँचें, फिर भेजें दबाएं।"
-          : "Dictate with Wispr Flow or type. Review the complete text, then press Send."}
+      <p id="voice-command-help" lang={speech.language}>
+        {voiceMode
+          ? (hi ? "कमांड के अंत में “भेजो” कहें। पुष्टि अलग से बोलें, जैसे “हाँ, भेजो”।"
+                : "End the command with “bhejo”. Confirm in a separate turn, for example “haan, bhejo”.")
+          : (hi ? "Wispr Flow से बोलें या टाइप करें। पूरा लिखा हुआ जाँचें, फिर भेजें दबाएं।"
+                : "Dictate with Wispr Flow or type. Review the complete text, then press Send.")}
       </p>
       <SpeechControls speech={speech} />
+      {diagnosticsEnabled && (
+        <details className="voice-diagnostics">
+          <summary>Developer voice diagnostics</summary>
+          <ol aria-label="Recent speech events">
+            {speech.diagnostics.slice().reverse().map((entry, index) => (
+              <li key={`${entry.id}-${index}`}>
+                #{entry.id} · {entry.language} · {entry.detail ? "details" : "guidance"} · {entry.state}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
     </section>
   );
 }

@@ -50,4 +50,9 @@ def capabilities():
             else "AI enhancement: key not set"
         )
     )
-    return {"phase": PHASE, "ai_status": status, "features": entries}
+    return {
+        "phase": PHASE,
+        "ai_status": status,
+        "features": entries,
+        "voice_diagnostics": os.getenv("VOICE_DIAGNOSTICS") == "1",
+    }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, money, type Batch, type User } from "@/lib/api";
+import { useCamera } from "@/lib/camera";
 import type { Workflow } from "@/lib/workflow";
 import { Button } from "./ui/button";
 
@@ -50,9 +51,54 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
   const [saving, setSaving] = useState(false);
   const [opened, setOpened] = useState("");
   const [failed, setFailed] = useState(false);
+  const handled = useRef(0);
+  const camera = useCamera();
   const worker = user.role === "worker";
   const base = `/batches/${batch.id}/evidence`;
   const disabled = workflow.busy || saving || !workflow.thread;
+
+  function say(en: string, hi: string, error = false) {
+    workflow.speech.allowNext();
+    workflow.speech.announce({ text: { en, hi } }, error);
+  }
+
+  async function startCamera() {
+    setSaving(true);
+    workflow.updateClientBusy(true);
+    try {
+      if (await camera.open())
+        say("Camera is ready. Say take photo when the preview is visible.",
+            "कैमरा तैयार है। तस्वीर दिखे तो फ़ोटो खींचो कहें।");
+    } catch {
+      say("The camera is unavailable. Check browser permission or upload a photo.",
+          "कैमरा उपलब्ध नहीं है। ब्राउज़र की अनुमति जाँचें या फ़ोटो अपलोड करें।", true);
+    } finally {
+      setSaving(false);
+      workflow.updateClientBusy(false);
+    }
+  }
+
+  async function takePhoto() {
+    setSaving(true);
+    workflow.updateClientBusy(true);
+    try {
+      const photo = await camera.capture();
+      if (!photo) {
+        say("Open the camera and wait for the preview before taking a photo.",
+            "फ़ोटो खींचने से पहले कैमरा खोलें और तस्वीर दिखने तक रुकें।", true);
+        return;
+      }
+      setFile(photo);
+      say("Photo captured. To save it privately, say save photo and give the piece number and condition.",
+          "फ़ोटो ली गई। निजी रूप से सहेजने के लिए फ़ोटो सहेजो कहें और पीस नंबर व हालत बताएं।");
+    } catch {
+      say("The photo could not be captured. Try again or upload a photo.",
+          "फ़ोटो नहीं ली जा सकी। फिर कोशिश करें या फ़ोटो अपलोड करें।", true);
+    } finally {
+      setSaving(false);
+      workflow.updateClientBusy(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -76,33 +122,73 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
     if (focusPhoto) setOpened(focusPhoto);
   }, [focusPhoto, revision]);
 
-  async function upload(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!file || disabled) return;
-    if (file.size > 5 * 1024 * 1024) {
-      workflow.speech.announce({ text: {
-        en: "Choose a photo of up to 5 MB.", hi: "5 एमबी तक की फ़ोटो चुनें।",
-      } }, true);
+  useEffect(() => {
+    if (panel !== "capture") {
+      camera.close();
+      setFile(null);
+    }
+  }, [panel]);
+
+  useEffect(() => {
+    const request = workflow.clientAction;
+    if (!worker || panel !== "capture" || workflow.busy || !request || handled.current === request.id) return;
+    const action = request.action;
+    handled.current = request.id;
+    switch (action.type) {
+      case "camera_open":
+        if (action.batch_id === batch.id) void startCamera();
+        break;
+      case "camera_capture":
+        void takePhoto();
+        break;
+      case "camera_close":
+        camera.close();
+        setFile(null);
+        say("Camera closed. You can open it again or upload a photo.",
+            "कैमरा बंद हुआ। इसे फिर खोलें या फ़ोटो अपलोड करें।");
+        break;
+      case "photo_save":
+        if (file) void saveFile(file, action.piece, action.condition, action.notes, null);
+        else say("Take a photo or select a file before saving.", "सहेजने से पहले फ़ोटो खींचें या फ़ाइल चुनें।", true);
+        break;
+    }
+  }, [workflow.clientAction, workflow.busy, panel, worker, batch.id]);
+
+  async function saveFile(photo: File, piece: number | null, condition: string, notes: string, capturedAt: string | null) {
+    if (photo.size > 5 * 1024 * 1024) {
+      say("Choose a photo of up to 5 MB.", "5 एमबी तक की फ़ोटो चुनें।", true);
       return;
     }
-    const fields = new FormData(event.currentTarget);
-    const captureTime = String(fields.get("captureTime") || "");
     setSaving(true);
+    workflow.updateClientBusy(true);
     try {
       const result = await workflow.mutate(base, {
         expected_version: batch.version,
-        image_base64: await photoData(file),
-        piece: fields.get("piece") ? Number(fields.get("piece")) : null,
-        condition: fields.get("condition"),
-        notes: fields.get("notes"),
-        captured_at: captureTime ? new Date(captureTime).toISOString() : null,
+        image_base64: await photoData(photo),
+        piece,
+        condition,
+        notes,
+        captured_at: capturedAt,
       });
-      if (result) setFile(null);
+      if (result) {
+        setFile(null);
+        camera.close();
+      }
     } catch (error) {
       workflow.reportError(error);
     } finally {
       setSaving(false);
+      workflow.updateClientBusy(false);
     }
+  }
+
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file || disabled) return;
+    const fields = new FormData(event.currentTarget);
+    const captureTime = String(fields.get("captureTime") || "");
+    await saveFile(file, fields.get("piece") ? Number(fields.get("piece")) : null,
+      String(fields.get("condition")), String(fields.get("notes")), captureTime ? new Date(captureTime).toISOString() : null);
   }
 
   function prepare(photo: Photo, action: "label" | "share" | "acknowledge", piece?: number | null) {
@@ -119,6 +205,17 @@ export function EvidencePanel({ batch, user, workflow, panel, revision, focusPho
       {worker && panel === "capture" && (
         <form className="settlement-form" onSubmit={upload}>
           <h4>Record condition at handover</h4>
+          <div className="action-row">
+            {camera.stream ? (
+              <>
+                <Button type="button" variant="outline" disabled={disabled} onClick={() => void takePhoto()}>Take photo</Button>
+                <Button type="button" variant="outline" onClick={camera.close}>Close camera</Button>
+              </>
+            ) : (
+              <Button type="button" variant="outline" disabled={disabled} onClick={() => void startCamera()}>Start camera</Button>
+            )}
+          </div>
+          {camera.stream && <video ref={camera.video} className="evidence-image" autoPlay playsInline muted aria-label="Live camera preview" />}
           <div className="detail-grid">
             <label>Camera
               <input type="file" capture="environment" accept="image/jpeg,image/png,image/webp"

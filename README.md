@@ -6,12 +6,12 @@ SwarHaq is a voice-first work and wage record for home-based garment workers. A 
 
 The idea is to connect each batch's terms to its later returns, acceptance and payments, so a worker can understand what was agreed, what is confirmed, and what is still unresolved. A private note is not proof of another person's agreement. Contractor acknowledgement is always a separate authenticated action.
 
-## This release: Phases 1–4
+## This release: Phases 1–4 and the Phase 4.1 voice upgrade
 
 - Separate worker and contractor sign-in and dashboards, backed by one PostgreSQL database.
 - Batch details and a consistent breakdown of potential value, confirmed wages, received payments and outstanding balance.
 - Private or shared batch creation with quantity, integer-paise rate, deadline, material notes and versioned terms.
-- A standard command field for Wispr Flow dictation or typing. Review the completed text and press Send.
+- A persistent voice panel for Wispr Flow Desktop dictation and typed commands, with an explicit spoken Send option.
 - Hindi and English spoken guidance for navigation, missing details, draft confirmation, corrections and completed actions. Hinglish commands work with either output language.
 - A bounded English/Hinglish parser, clarification, corrections and a separate yes/no confirmation turn.
 - Exact-version contractor acknowledgement or decline, retaining the worker's record.
@@ -48,9 +48,15 @@ Use separate browser profiles for simultaneous roles. All names, records and cre
 
 ## Voice and optional AI
 
-Wispr Flow runs externally: focus the command field, dictate, wait for insertion, review, then Send. Typing follows the identical backend workflow.
+1. Sign in and select **Start voice mode**. Wait for **Your turn**, then use your configured Wispr Flow Desktop shortcut.
+2. Finish each command with **bhejo** or **भेजो**, for example `show S001, bhejo`. If the transcript was inserted without the marker, dictate `bhejo` in a separate insertion or use **Send**.
+3. Confirm in a separate turn, for example `haan, bhejo`, `nahi, bhejo`, or `cancel, bhejo`. Voice mode restores focus for the next turn after the reply.
 
-Choose **English** or **हिन्दी** and select **Turn voice on** in the composer. Choose a **Speech speed** of slow, normal or fast. Language and speed are remembered on this device. **Replay** repeats the general prompt. **Stop** interrupts it and **Mute** turns off playback. For quantities, rates, dates and other private details, review the text and press **Read details aloud** when you are ready to hear it. This action needs a local voice in the selected language. The full text stays visible if the browser has no matching voice. Browser speech requires no additional API key.
+SwarHaq recognizes the explicit marker in the focused field while voice mode is on. The page cannot identify a pasted insertion as coming from Wispr Flow. Ordinary typing and inserts without the marker stay in the field. Turn off voice mode to paste text literally. Conventional Send, navigation and forms stay available.
+
+Choose **English** or **हिन्दी**, or say `language Hindi, bhejo`. Language and speed are remembered on this device. Say `replay, bhejo` or press **Replay** to hear the last general response. **Stop** interrupts playback and **Mute** turns it off. Use **Read details aloud** or say `read details aloud, bhejo` each time you want sensitive quantities, rates, dates or balances spoken. These details use a matching local voice. The text stays visible whenever a voice is unavailable.
+
+For camera capture, say `open camera A104, bhejo`, grant browser permission, and wait for the preview. Say `take photo, bhejo`, then `save photo piece 04 condition stain, bhejo`. A file upload and the manual capture form are available. To share a receipt, say `receipt A104, bhejo`, review the preview, then say `prepare WhatsApp A104, bhejo`. Open WhatsApp, choose the recipient and send it yourself.
 
 No-key commands are documented in [docs/COMMANDS.md](docs/COMMANDS.md). An optional OpenAI-compatible provider may improve field extraction. Set secrets only in your local ignored `.env` after choosing a provider; never put real keys in Git or chat. The supported parser remains available without a key.
 
@@ -121,7 +127,7 @@ cd frontend
 npm ci
 npm run typecheck
 npm run build
-node --experimental-strip-types --test tests/speech-engine.test.mjs
+node --experimental-strip-types --test tests/speech-engine.test.mjs tests/voice-input.test.mjs
 ```
 
 The tests cover the no-key parser, Hindi and English guidance, private speech, actor scoping, missing fields, exact approval, duplicate requests, ledger arithmetic, private photo access, and discrepancy and pattern rules. In an isolated clean demo stack, run `python scripts/e2e_phase2.py` followed by either `python scripts/e2e_phase3.py` or `python scripts/e2e_phase4.py`. Each path uses the same fresh A104. Run `python scripts/e2e_phase4.py --verify` after restarting the evidence stack to check the stored photos and wages. Real Wispr Flow dictation, physical camera capture and audible Hindi guidance require supported devices. See [PROGRESS.md](PROGRESS.md) for recorded results.

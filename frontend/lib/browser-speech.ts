@@ -39,7 +39,7 @@ export function createBrowserSpeechProvider(
       synth.addEventListener("voiceschanged", listener);
       return () => synth.removeEventListener("voiceschanged", listener);
     },
-    async speak({ text, language, rate, localOnly }, signal) {
+    async speak({ text, language, rate, localOnly }, signal, onStart) {
       if (signal.aborted) return;
       const voice = selectVoice(language, localOnly);
       if (!voice) throw new Error("No suitable voice");
@@ -49,11 +49,24 @@ export function createBrowserSpeechProvider(
       utterance.rate = rate;
 
       await new Promise<void>((resolve, reject) => {
+        let timeout = setTimeout(onTimeout, 8000);
+        function onTimeout() {
+          cleanup();
+          synth.cancel();
+          reject(new Error("Speech playback timed out"));
+        }
         function cleanup() {
+          clearTimeout(timeout);
           signal.removeEventListener("abort", onAbort);
+          utterance.onstart = null;
           utterance.onend = null;
           utterance.onerror = null;
         }
+        utterance.onstart = () => {
+          clearTimeout(timeout);
+          timeout = setTimeout(onTimeout, Math.max(15000, text.length * 180 / rate));
+          onStart?.();
+        };
         function onAbort() {
           cleanup();
           synth.cancel();

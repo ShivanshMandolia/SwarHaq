@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Batch, type User } from "./api";
+import { batchPanels, sections, type ActionRequest, type BatchPanel, type ClientAction, type Section } from "./client-actions";
 import { connectionIssue, type Guidance } from "./guidance";
 import { useSpeechGuidance } from "./speech";
 
@@ -37,8 +38,9 @@ export type Result = {
   batch?: Batch;
   interpretation?: string;
   guidance?: Guidance;
-  navigation?: string;
-  panel?: string;
+  navigation?: Section;
+  panel?: BatchPanel;
+  client_action?: ClientAction;
   evidence?: { id: string };
   review?: {
     id: string;
@@ -51,10 +53,11 @@ export type Result = {
 export function useWorkflow(
   user: User | null,
   refresh: () => Promise<void>,
-  onBatch: (batch: Batch, panel?: string, evidenceId?: string) => void,
-  onNavigate: (section: string) => void,
+  onBatch: (batch: Batch, panel?: BatchPanel, evidenceId?: string) => void,
+  onNavigate: (section: Section) => void,
+  diagnosticsEnabled = false,
 ) {
-  const speech = useSpeechGuidance(user?.id);
+  const speech = useSpeechGuidance(user?.id, diagnosticsEnabled);
   const { announce, clear } = speech;
   const [thread, setThread] = useState(""),
     [draft, setDraft] = useState<Draft | null>(null),
@@ -62,11 +65,15 @@ export function useWorkflow(
     [refreshFailed, setRefreshFailed] = useState(false),
     [parserFallback, setParserFallback] = useState(false),
     [busy, setBusy] = useState(false),
+    [clientBusy, setClientBusy] = useState(false),
+    [clientAction, setClientAction] = useState<ActionRequest | null>(null),
     [command, setCommand] = useState("");
   const retry = useRef<{ fingerprint: string; id: string } | null>(null);
   const activeRequest = useRef(false);
   const session = useRef(0);
   const navigation = useRef(0);
+  const actionSequence = useRef(0);
+  const activeClient = useRef(false);
 
   function reset() {
     session.current++;
@@ -77,6 +84,8 @@ export function useWorkflow(
     setReview(null);
     setCommand("");
     setBusy(false);
+    updateClientBusy(false);
+    setClientAction(null);
     setRefreshFailed(false);
     setParserFallback(false);
     retry.current = null;
@@ -121,12 +130,40 @@ export function useWorkflow(
     if (result.draft !== undefined) setDraft(result.draft);
     if (result.review !== undefined) setReview(result.review);
     if (!announceResponse) return;
-    if (result.navigation) onNavigate(result.navigation);
-    if (result.batch) onBatch(result.batch, result.panel, result.evidence?.id);
+    if (result.navigation && sections.includes(result.navigation)) onNavigate(result.navigation);
+    if (result.batch)
+      onBatch(result.batch, result.panel && batchPanels.includes(result.panel) ? result.panel : undefined, result.evidence?.id);
     setParserFallback(
       result.interpretation === "AI unavailable; supported parser used",
     );
+    const action = result.client_action;
+    setClientAction(null);
+    switch (action?.type) {
+      case "language":
+        if (action.language === "en" || action.language === "hi")
+          speech.changeLanguage(action.language);
+        break;
+      case "replay":
+      case "read_details": {
+        const played = action.type === "replay" ? speech.replay() : speech.readLatestDetails();
+        if (!played)
+          announce({ text: { en: "There is no matching response to read yet.", hi: "अभी सुनने के लिए कोई जवाब उपलब्ध नहीं है।" } });
+        break;
+      }
+      case "camera_open":
+      case "camera_capture":
+      case "camera_close":
+      case "photo_save":
+      case "whatsapp_prepare":
+        setClientAction({ id: ++actionSequence.current, action });
+        break;
+    }
     if (result.guidance) announce(result.guidance);
+  }
+
+  function updateClientBusy(value: boolean) {
+    activeClient.current = value;
+    setClientBusy(value);
   }
 
   function reportError(error: unknown) {
@@ -160,7 +197,6 @@ export function useWorkflow(
     const current = session.current;
     const view = ++navigation.current;
     speech.allowNext();
-    clear();
     const fingerprint = JSON.stringify({ path, body, method });
     if (retry.current?.fingerprint !== fingerprint)
       retry.current = { fingerprint, id: crypto.randomUUID() };
@@ -226,6 +262,10 @@ export function useWorkflow(
     refreshNotice: refreshFailed ? refreshIssue.text[speech.language] : null,
     parserFallback,
     busy,
+    clientBusy,
+    clientAction,
+    updateClientBusy,
+    acceptsVoiceTurn: () => !!thread && !activeRequest.current && !activeClient.current && !speech.isActive(),
     command,
     setCommand,
     reset,

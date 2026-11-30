@@ -675,6 +675,27 @@ p {
 .composer-heading strong {
   font-size: 13px;
 }
+.composer-heading .voice-mode-toggle {
+  min-height: 36px;
+  padding: 4px 10px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.composer .voice-turn {
+  margin: 0 0 7px;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 650;
+}
+.voice-diagnostics {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.voice-diagnostics ol {
+  max-height: 95px;
+  overflow: auto;
+  padding-inline: 1rem;
+}
 .composer-heading > span {
   font-size: 11px;
   color: var(--muted);

@@ -3,6 +3,15 @@ import type { Guidance, Language } from "./guidance";
 export const speechRates = [0.75, 1, 1.25] as const;
 export type SpeechRate = (typeof speechRates)[number];
 export type PlaybackFailure = "playback" | "privateVoice";
+export type PlaybackState =
+  | "submitted"
+  | "started"
+  | "completed"
+  | "stopped"
+  | "error"
+  | "voice unavailable"
+  | "muted"
+  | "suppressed";
 
 export type SpeechRequest = {
   text: string;
@@ -14,19 +23,24 @@ export type SpeechRequest = {
 export interface SpeechProvider {
   hasVoice(language: Language, localOnly: boolean): boolean;
   onAvailabilityChange(listener: () => void): () => void;
-  speak(request: SpeechRequest, signal: AbortSignal): Promise<void>;
+  speak(request: SpeechRequest, signal: AbortSignal, onStart: () => void): Promise<void>;
 }
 
 export function createSpeechPlayer(
   provider: SpeechProvider,
   reportFailure: (failure: PlaybackFailure | null) => void,
+  setActive: (active: boolean) => void = () => {},
 ) {
-  let active: AbortController | null = null;
+  let active: { controller: AbortController; stopped: () => void } | null = null;
 
   function stop() {
     const previous = active;
     active = null;
-    previous?.abort();
+    if (previous) {
+      previous.controller.abort();
+      previous.stopped();
+      setActive(false);
+    }
   }
 
   async function play(
@@ -34,6 +48,7 @@ export function createSpeechPlayer(
     language: Language,
     rate: SpeechRate,
     privateDetails = false,
+    report: (state: PlaybackState) => void = () => {},
   ) {
     stop();
     reportFailure(null);
@@ -43,19 +58,31 @@ export function createSpeechPlayer(
     if (!text) return;
     if (!provider.hasVoice(language, privateDetails)) {
       if (privateDetails) reportFailure("privateVoice");
+      report("voice unavailable");
       return;
     }
     const controller = new AbortController();
-    active = controller;
+    active = { controller, stopped: () => report("stopped") };
+    setActive(true);
     try {
       await provider.speak(
         { text, language, rate, localOnly: privateDetails },
         controller.signal,
+        () => {
+          if (active?.controller === controller) report("started");
+        },
       );
+      if (active?.controller === controller) report("completed");
     } catch {
-      if (!controller.signal.aborted) reportFailure("playback");
+      if (!controller.signal.aborted) {
+        reportFailure("playback");
+        report("error");
+      }
     } finally {
-      if (active === controller) active = null;
+      if (active?.controller === controller) {
+        active = null;
+        setActive(false);
+      }
     }
   }
 

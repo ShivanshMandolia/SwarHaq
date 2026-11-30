@@ -38,8 +38,8 @@ QUESTIONS = {
 }
 
 REVIEW = guide(
-    "Review the draft. To hear the terms in private, choose Read details aloud. Send yes or haan to save, or no or nahi to make a correction.",
-    "मसौदा जाँचें। अकेले में शर्तें सुनने के लिए विवरण सुनें दबाएं। सहेजने के लिए हाँ या सुधार करने के लिए नहीं भेजें।",
+    "Review the draft. In private, say Read details aloud or use the button. Send yes or haan to save, or no or nahi to make a correction.",
+    "मसौदा जाँचें। अकेले में शर्तें सुनने के लिए विवरण सुनें कहें या बटन दबाएं। सहेजने के लिए हाँ या सुधार करने के लिए नहीं भेजें।",
 )
 PAUSED = guide(
     "Nothing was saved. Correct the quantity, rate, date or who can see it. Then review the draft again.",
@@ -180,14 +180,19 @@ NAVIGATION = {
     },
 }
 HELP = guide(
-    "Focus the command field and dictate with Wispr Flow, or type. Review the text and press Send.",
-    "कमांड बॉक्स चुनें और Wispr Flow से बोलें या टाइप करें। लिखा हुआ जाँचें और भेजें दबाएं।",
+    "Start voice mode, use your Wispr Flow shortcut, and end each command with bhejo. You can also type and press Send.",
+    "आवाज़ मोड चालू करें, Wispr Flow शॉर्टकट से बोलें और हर कमांड के अंत में भेजो कहें। टाइप करके भेज भी सकते हैं।",
 )
 
 
 def navigation_guidance(role, section):
     if section == "help":
         return HELP
+    if section == "back":
+        return guide(
+            "Back in the workspace. Choose a section or say another command.",
+            "वर्कस्पेस में वापस। कोई हिस्सा चुनें या अगली कमांड बोलें।",
+        )
     if section not in NAVIGATION[role]:
         raise GuidanceError(
             404,

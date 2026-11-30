@@ -25,5 +25,5 @@ Private handover photos and notes carry a stable optional piece label, a server 
 - Confirmation binds actor, draft ID and exact version; acknowledgement binds actor, batch version and snapshot.
 - Potential = issued quantity × rate. Payable, received and outstanding are independent event-derived amounts.
 - Failed or refused confirmation must preserve records and cannot create an agreement.
-- No automatic execution during text insertion; no external service is required to boot.
+- A typed Send or the explicit spoken submission marker in enabled voice mode submits a command. Unmarked insertion alone does not execute it. No external service is required to boot.
 - Phases 5–11 stay Pending until assigned and tested.
