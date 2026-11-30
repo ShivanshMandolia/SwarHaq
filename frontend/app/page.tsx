@@ -19,6 +19,7 @@ import {
   Scissors,
   House,
   ClipboardCheck,
+  ArrowUpRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,6 +34,7 @@ import { SpeechMessage } from "@/components/speech-output";
 import { SettlementPanel } from "@/components/settlement-panel";
 import { EvidencePanel, conditions } from "@/components/evidence-panel";
 import { WorkspaceInbox } from "@/components/dashboard-home";
+import { VoiceOrb } from "@/components/voice-orb";
 import {
   api,
   money,
@@ -215,26 +217,20 @@ export default function Home() {
         <section className="login-story">
           <Brand />
           <div className="story-body">
-            <span className="eyebrow">HAR KAAM KA HISAAB</span>
             <h1>
-              Your work.
+              Work smarter.
               <br />
-              Your record.
-              <br />
-              <em>Your voice.</em>
+              <em>Speak freely.</em>
             </h1>
             <p>
-              A little more clarity for every piece you make. Keep your work,
-              agreed rates and shared records together.
+              Use your voice to record work, track wages and review shared terms.
             </p>
             <div className="story-promise">
               <ShieldCheck />
               Your records stay in your hands.
             </div>
           </div>
-          <span className="story-foot">
-            Built for the people behind every stitch.
-          </span>
+          <VoiceOrb />
         </section>
         <section className="login-panel">
           <div className="login-form">
@@ -247,6 +243,8 @@ export default function Home() {
               {["worker", "contractor"].map((role) => (
                 <button
                   key={role}
+                  type="button"
+                  aria-pressed={email.startsWith(role)}
                   className={
                     email.startsWith(role)
                       ? "account-choice active"
@@ -310,7 +308,15 @@ export default function Home() {
   const hi = workflow.speech.language === "hi";
   const tr = (en: string, hindi: string) => hi ? hindi : en;
   const currentSection = nav.find((item) => item.id === tab);
+  const onHome = tab === "home" && !selected && !showNew;
   const active = (data?.batches ?? []).filter((b) => !b.return_confirmed && b.acknowledgement !== "declined");
+  const wageLabel = worker ? tr("Outstanding wages", "बकाया मज़दूरी") : tr("Wages owed", "देने वाली मज़दूरी");
+  const paymentLabel = worker ? tr("Payments received", "मिला हुआ भुगतान") : tr("Confirmed payments", "पुष्टि हुए भुगतान");
+  const value = (paise: number | undefined) => data ? money(paise ?? 0) : "—";
+  function openMoney() {
+    showSection("money");
+    void workflow.guideScreen("money");
+  }
   const listedBatches = (data?.batches ?? []).filter((b) => {
     if (tab === "pending") return b.acknowledgement === "pending";
     if (tab === "returns") return b.return_confirmed || b.settlement_pending === "return" || (b.acknowledgement === "acknowledged" && !b.is_demo);
@@ -371,7 +377,7 @@ export default function Home() {
           </div>
         </div>
       </aside>
-      <div className="workspace">
+      <div className={onHome ? "workspace workspace-home" : "workspace"}>
         <header className="topbar">
           <span className="mobile-brand">
             SwarHaq <AudioLines size={20} />
@@ -389,13 +395,14 @@ export default function Home() {
           </button>
         </header>
         <main id="main" className="main-content" tabIndex={-1}>
-          <div className="page-heading">
+          <div className={onHome ? "page-heading home-heading" : "page-heading"}>
             <div>
+              {onHome && <p className="home-greeting">{tr("Welcome", "नमस्ते")}, {user.name}</p>}
               <h1>
                 {selected
                   ? `Batch ${selected.id}`
-                  : tab === "home"
-                    ? `${tr("Welcome", "नमस्ते")}, ${user.name}`
+                  : onHome
+                    ? tr("Work smarter. Speak freely.", "काम का हिसाब रखें। खुलकर बोलें।")
                     : (hi ? currentSection?.hi : currentSection?.label)
                       || (tab === "pending" ? tr("Acknowledgements", "पुष्टि") : tr("Help", "मदद"))}
               </h1>
@@ -416,6 +423,25 @@ export default function Home() {
               {error}
             </p>
           )}
+          <div className={onHome ? "home-top" : undefined}>
+            <Composer
+              workflow={workflow}
+              role={user.role}
+              aiStatus={workflow.aiStatus || caps?.ai_status || "missing_key"}
+              diagnosticsEnabled={caps?.voice_diagnostics === true}
+              featured={onHome}
+            />
+            {onHome && <div className="home-stats">
+              <Stat label={wageLabel} value={value(t.balance_paise)} icon={Wallet} highlight
+                note={tr("Confirmed and unpaid", "पक्की, अभी बाकी")} onOpen={openMoney} />
+              <Stat label={paymentLabel} value={value(t.received_paise)} icon={Check}
+                note={tr("Confirmed receipts", "पुष्टि हुई रसीदें")} onOpen={openMoney} />
+              <div className="home-stat-pair">
+                <Stat label={tr("Confirmed payable", "पक्की मज़दूरी")} value={value(t.payable_paise)} icon={Wallet} />
+                <Stat label={tr("Active work", "चल रहा काम")} value={data ? String(active.length) : "—"} icon={BriefcaseBusiness} />
+              </div>
+            </div>}
+          </div>
           <SpeechMessage
             speech={workflow.speech}
             detailsInDraft={
@@ -439,7 +465,7 @@ export default function Home() {
           )}
           {workflow.review && (
             <section
-              className="panel"
+              className="panel frosted-review"
               lang={workflow.speech.language}
               aria-labelledby="saved-batch-review"
             >
@@ -620,28 +646,28 @@ export default function Home() {
             </section>
           ) : (
             <>
-              {(tab === "home" || tab === "money") && (
+              {tab === "money" && (
                 <>
                   <div className="stats-grid">
                     <Stat
-                      label={worker ? tr("Confirmed unpaid wages", "पक्की बकाया मज़दूरी") : tr("Confirmed wages owed", "देने वाली पक्की मज़दूरी")}
-                      value={money(t.balance_paise || 0)}
+                      label={wageLabel}
+                      value={value(t.balance_paise)}
                       icon={Clock3}
                       highlight
                     />
                     <Stat
-                      label={worker ? tr("Confirmed money received", "मिला हुआ पक्का भुगतान") : tr("Confirmed payments", "पुष्टि हुए भुगतान")}
-                      value={money(t.received_paise || 0)}
+                      label={paymentLabel}
+                      value={value(t.received_paise)}
                       icon={Wallet}
                     />
                     <Stat
                       label={tr("Confirmed payable", "पक्की मज़दूरी")}
-                      value={money(t.payable_paise || 0)}
+                      value={value(t.payable_paise)}
                       icon={Check}
                     />
                     <Stat
-                      label={tab === "home" ? tr("Active work", "चल रहा काम") : tr("Potential value", "संभावित रकम")}
-                      value={tab === "home" ? String(active.length) : money(t.potential_paise || 0)}
+                      label={tr("Potential value", "संभावित रकम")}
+                      value={value(t.potential_paise)}
                       icon={BriefcaseBusiness}
                     />
                   </div>
@@ -842,12 +868,6 @@ export default function Home() {
             }}>{tr("Help", "मदद")}</button>}
           </footer>
         </main>
-        <Composer
-          workflow={workflow}
-          role={user.role}
-          aiStatus={workflow.aiStatus || caps?.ai_status || "missing_key"}
-          diagnosticsEnabled={caps?.voice_diagnostics === true}
-        />
       </div>
     </div>
   );
@@ -869,21 +889,30 @@ function Stat({
   value,
   icon: Icon,
   highlight = false,
+  note,
+  onOpen,
 }: {
   label: string;
   value: string;
   icon: typeof Wallet;
   highlight?: boolean;
+  note?: string;
+  onOpen?: () => void;
 }) {
-  return (
-    <section className={`stat ${highlight ? "highlight" : ""}`}>
+  const className = `stat ${highlight ? "highlight" : ""}`;
+  const content = (
+    <>
       <div>
-        <span>{label}</span>
-        <Icon size={19} />
+        <span className="stat-label"><Icon size={15} aria-hidden="true" />{label}</span>
+        {onOpen && <ArrowUpRight size={19} className="stat-arrow" aria-hidden="true" />}
       </div>
       <strong>{value}</strong>
-    </section>
+      {note && <small>{note}</small>}
+    </>
   );
+  return onOpen
+    ? <button type="button" className={`${className} stat-link`} onClick={onOpen}>{content}</button>
+    : <section className={className}>{content}</section>;
 }
 function Status({ batch }: { batch: Batch }) {
   return (

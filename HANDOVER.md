@@ -116,9 +116,11 @@ The existing graph uses `client_commands.py` for allowlisted client actions. The
 
 The role-specific inbox reads `/dashboard` along with the active draft. `awaiting_evidence` counts shared, unacknowledged photos for the assigned contractor. `/batches/{id}/timeline` returns scoped actors, event times, and the active proposal’s timestamp. `/batches/{id}/evidence` also returns authorized photo metadata and the existing return records behind flags. The additional fields are read projections and require no migration. Photo and private-review snapshot hashes retain their existing format.
 
-- `frontend/app/page.tsx`, `frontend/app/globals.css`, and `frontend/components/dashboard-home.tsx` define the workspace navigation, grouped actions, and royal-blue layout.
+- `frontend/app/page.tsx`, `frontend/app/globals.css`, and `frontend/components/dashboard-home.tsx` define the graphite and lime workspace, live wage shortcuts, and role-specific actions.
 - `frontend/components/batch-workflow.tsx`, `frontend/components/speech-output.tsx`, `frontend/lib/workflow.ts`, `frontend/lib/speech.ts`, and `frontend/lib/client-actions.ts` handle the voice composer, language, preview and approval state.
 - `frontend/components/settlement-panel.tsx`, `frontend/components/evidence-panel.tsx`, `frontend/components/evidence-capture.tsx`, and `frontend/lib/api.ts` render the authorized payment, evidence, review and timeline records.
+
+Home presents the shared composer inline. Other sections dock the same instance, so navigation preserves the active conversation and command field. `frontend/components/voice-orb.tsx` uses the existing speech and microphone states. Its animation respects reduced motion. The voice, sidebar and approval surfaces use a limited backdrop blur with solid fallbacks. The data cards use solid surfaces and the existing dashboard totals.
 
 `EvidenceCapture` guides the worker through a photo count, one capture or upload, an optional piece label, the condition, and private review for each image. Voice turns carry a scoped `photo_step` with a browser token. LangGraph validates the answer and the frontend applies it only to the matching step. The existing private upload endpoint authorizes and persists each photo. Progress advances after a successful upload, and a failed upload keeps the current preview for retry.
 

@@ -291,7 +291,7 @@ export function EvidenceCapture({ batch, workflow }: { batch: Batch; workflow: W
         </fieldset>
       )}
       {step.stage === "review" && condition && (
-        <form onSubmit={(event) => { event.preventDefault(); void savePhoto(condition); }}>
+        <form className="photo-approval frosted-review" onSubmit={(event) => { event.preventDefault(); void savePhoto(condition); }}>
           <p>{piece === null ? tr("Unlabelled photo", "बिना लेबल की फ़ोटो") : `${batch.id}/${String(piece).padStart(2, "0")}`} · {tr(conditions[condition], conditionsHi[condition])}</p>
           <details>
             <summary>{tr("Optional notes and capture time", "वैकल्पिक नोट और फ़ोटो लेने का समय")}</summary>

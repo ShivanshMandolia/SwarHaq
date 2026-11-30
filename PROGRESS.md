@@ -142,4 +142,9 @@ Known limits: live Gemini generation, real Wispr Flow insertion and audible outp
 - A clean Compose source directory without `.env` opened both dashboards and reported `missing_key`. The Phase 2 and Phase 4 HTTP rehearsals passed, and the photos and ledger survived a restart of the isolated stack. Chrome verified the desktop worker’s typed draft and independent spoken confirmation with simulated Web Speech. A separate mobile-sized Chrome session verified the contractor’s Hindi layout and Returns navigation. Physical audio, microphone and Wispr Flow dictation are device checks.
 - With the configured key, the local app returned live Gemini answers in English and Hindi and matched the contractor’s payment count to PostgreSQL. The real Gemini payment rehearsal asked each missing-field question and reconciled the fictional payment after independent approvals. All eight conversational acceptance questions routed to the expected records or review.
 
+### Phase 4.1 graphite and lime interface
+
+- The sign-in and workspace screens use a graphite palette with lime actions and emerald ambient lighting. The Home composer sits alongside live wage totals, and the two main totals open the money view. Confirmation and voice surfaces use restrained glass effects, and evidence and payment cards use solid surfaces.
+- Chrome verified desktop and Hindi mobile layouts, role navigation, the ledger figures, simulated listening animation and reduced-motion behavior. The composer remained active as the worker opened My Money. TypeScript, all 24 frontend tests and the isolated no-key Docker smoke check passed.
+
 ## Phases 5–11 — Pending

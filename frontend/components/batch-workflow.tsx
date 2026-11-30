@@ -11,6 +11,7 @@ import {
   Share2,
 } from "lucide-react";
 import { Button } from "./ui/button";
+import { VoiceOrb } from "./voice-orb";
 import { api, money, type Batch, type User } from "@/lib/api";
 import type { Draft, Fields, HistoryFilter, Workflow } from "@/lib/workflow";
 import type { Language, LocalizedText } from "@/lib/guidance";
@@ -272,7 +273,7 @@ export function DraftReview({
   return (
     <section
       id="draft-review"
-      className="panel draft-panel"
+      className="panel draft-panel frosted-review"
       aria-labelledby="draft-heading"
       lang={speech.language}
     >
@@ -547,11 +548,13 @@ export function Composer({
   aiStatus,
   role,
   diagnosticsEnabled,
+  featured = false,
 }: {
   workflow: Workflow;
   aiStatus: string;
   role: User["role"];
   diagnosticsEnabled: boolean;
+  featured?: boolean;
 }) {
   const container = useRef<HTMLElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -705,7 +708,7 @@ export function Composer({
   }
   useEffect(() => {
     const composer = container.current;
-    const workspace = composer?.parentElement;
+    const workspace = composer?.closest<HTMLElement>(".workspace");
     if (!composer || !workspace) return;
     const observer = new ResizeObserver(() =>
       workspace.style.setProperty(
@@ -722,26 +725,35 @@ export function Composer({
   return (
     <section
       ref={container}
-      className="composer"
+      className={featured ? "composer composer-featured" : "composer"}
       aria-label={hi ? "बोलकर या लिखकर कमांड दें" : "Voice and text commands"}
     >
+      {featured && (
+        <VoiceOrb state={speech.speaking ? "speaking" : waiting ? "processing" : live.status} />
+      )}
       <div className="composer-heading">
         <span className="composer-title"><AudioLines size={21} aria-hidden="true" />
           <strong lang={speech.language}>{hi ? "स्वर हक़ से पूछें" : "Ask SwarHaq"}</strong>
         </span>
-        {mode === "manual" ? <>
-          <Button ref={startButton} type="button" className="voice-mode-toggle" aria-describedby="live-input-privacy"
-            disabled={!live.available || waiting} onClick={() => startVoice("live", workflow.languagePreference)}>
-            <Mic size={23} aria-hidden="true" />
-            {hi ? "लाइव बातचीत शुरू करें" : "Start Live Voice"}
-          </Button>
-          <Button variant="outline" type="button" aria-expanded={choosingLanguage}
-            disabled={waiting} onClick={() => setChoosingLanguage(!choosingLanguage)}>
-            {hi ? "Wispr Flow शुरू करें" : "Start Wispr Flow"}
-          </Button>
-          {!live.available && <span>{hi ? "इस ब्राउज़र में लाइव माइक उपलब्ध नहीं है।" : "Live microphone is unavailable in this browser."}</span>}
-        </> : <Button variant="outline" type="button" onClick={endVoice}>{hi ? "बातचीत खत्म करें" : "End voice conversation"}</Button>}
-        <span className="composer-provider" aria-live="polite">{aiLabel}</span>
+        <span className="composer-provider" data-active={aiStatus === "active"} aria-live="polite">{aiLabel}</span>
+        <div className="composer-actions">
+          {mode === "manual" ? <>
+            <Button ref={startButton} type="button" className="voice-mode-toggle" aria-describedby="live-input-privacy"
+              disabled={!live.available || waiting} onClick={() => startVoice("live", workflow.languagePreference)}>
+              <Mic size={23} aria-hidden="true" />
+              {hi ? "लाइव बातचीत शुरू करें" : "Start live conversation"}
+            </Button>
+            <Button variant="outline" type="button" aria-expanded={choosingLanguage}
+              disabled={waiting} onClick={() => setChoosingLanguage(!choosingLanguage)}>
+              {hi ? "Wispr Flow शुरू करें" : "Wispr Flow"}
+            </Button>
+            {!live.available && <span className="muted">{hi ? "इस ब्राउज़र में लाइव माइक उपलब्ध नहीं है।" : "Live microphone is unavailable in this browser."}</span>}
+          </> : (
+            <Button variant="outline" type="button" onClick={endVoice}>
+              {hi ? "बातचीत खत्म करें" : "End voice conversation"}
+            </Button>
+          )}
+        </div>
       </div>
       {mode === "manual" && live.available && !choosingLanguage && <p id="live-input-privacy" lang={speech.language}>{hi
         ? "ब्राउज़र माइक की अनुमति माँग सकता है और आवाज़ पहचानने के लिए ऑनलाइन सेवा इस्तेमाल कर सकता है। SwarHaq ऑडियो रिकॉर्डिंग नहीं रखता।"

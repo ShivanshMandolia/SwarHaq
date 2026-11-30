@@ -178,7 +178,7 @@ export function useWorkflow(
           }
           if (view === navigation.current) receive({ ...r, guidance: recovered.guidance }, true);
         } else {
-          api<Guidance>("/guidance/navigation/work")
+          api<Guidance>("/guidance/navigation/home")
             .then((guidance) => {
               if (current === session.current && view === navigation.current)
                 announce(guidance);
