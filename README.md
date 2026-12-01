@@ -14,6 +14,8 @@ docker compose up --build
 
 Open [http://localhost:3000](http://localhost:3000). Compose exposes the SwarHaq sign-in screen on port **3000**. It starts the web app, API, and PostgreSQL, then applies migrations and loads fictional demo records. The default startup requires no `.env` file, API keys, or external dictation app.
 
+When `GEMINI_API_KEY` is unset, **Ask SwarHaq** shows **Local commands · Gemini key missing** in English. Both demo workspaces, supported local commands, and manual forms and buttons remain available. Broader natural-language interpretation requires a Gemini key.
+
 Choose a role on the sign-in screen to fill its demo credentials, then click **Open my workspace**.
 
 | Role | Email | Demo password |
